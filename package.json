@@ -8,7 +8,10 @@
     "dev": "bun run --cwd apps/web dev",
     "typecheck": "tsc --noEmit && bun run --cwd apps/web typecheck",
     "test": "bun test ./packages ./apps",
-    "build": "bun run --cwd apps/web build"
+    "build": "bun run --cwd apps/web build",
+    "db:generate": "bun run --cwd packages/db generate",
+    "db:verify": "bun run packages/db/scripts/verify.ts",
+    "db:auth-imports": "bun run packages/db/scripts/check-auth-imports.ts"
   },
   "devDependencies": {
     "typescript": "6.0.3",

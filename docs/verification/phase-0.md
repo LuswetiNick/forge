@@ -196,3 +196,90 @@ The [shadcn/ui manual setup](https://ui.shadcn.com/docs/installation/manual), [m
 ### Local development command
 
 `NEXT_TELEMETRY_DISABLED=1 bun run dev` from the root started the web app on `127.0.0.1:3000`. `curl` returned HTTP 200 with the Forge page title, and `ss` confirmed the loopback listener. `apps/web/next.config.ts` disables Next.js agent file generation so `bun run dev` does not add workspace instructions. The root `AGENTS.md` stayed unchanged. Typecheck and all 8 tests passed. The server was stopped after the check.
+
+## 9. P0-02 Increment C: Database Foundation
+
+**Date:** 23 December 2026
+
+**Status:** Requested local checks passed. Increment C is ready for owner review. Phase 0 Gate A remains open.
+
+**Environment:** Linux x86_64, Bun `1.5.0`, Node `24.19.0`, TypeScript `6.0.3`, Docker Engine `29.10.2`, Compose `5.5.1`.
+
+### Versions and dependency inventory
+
+| Package | Pin | Declared license | Compatibility evidence |
+|---|---|---|---|
+| `drizzle-orm` | `0.45.4` | Apache-2.0 | Stable release. Accepts `pg >=8`. Its PostgreSQL migration runner and fixture queries passed against PostgreSQL 18.7. |
+| `drizzle-kit` | `0.31.11` | MIT | Stable release. Satisfies Better Auth's range beginning at `0.31.4`. Generated one migration and found no changes on a second generation. |
+| `pg`, `@types/pg` | `8.23.1` each | MIT | The driver requires Node 16 or newer and satisfies Better Auth's `pg ^8.0.0` peer range. The declarations typechecked against the actual connection code. |
+| `better-auth`, `@better-auth/passkey`, `@better-auth/drizzle-adapter` | `1.7.31` each | MIT | Public registry metadata allows this matching set. Better Auth and the adapter accept `drizzle-orm ^0.45.2`. The plugin and adapter resolved their shared Better Auth peers. All three imports loaded locally, and strict TypeScript checked that the adapter and plugin return types fit `BetterAuthOptions`. |
+
+The [dependency and license inventory](phase-0-dependencies.tsv) lists all 277 distinct external npm name and version pairs in `bun.lock`, including optional builds for other platforms. It identifies 20 direct pins and 257 transitive pins. It marks the 138 pairs present in the fresh Linux x64 install. License declarations came from installed manifests where available and exact version registry metadata for the rest. All entries declared a license. The 148 newly locked pairs use 0BSD, Apache-2.0, BSD-3-Clause, ISC or MIT. The local workspaces are private and excluded from those counts. This list inventories package declarations, with no distribution license review or operating system package inventory for the PostgreSQL image.
+
+Installs skipped lifecycle scripts. The installed manifests declared hooks in `enhanced-resolve`, `lightningcss`, `pvutils` and `set-cookie-parser` (`prepare`), and in three versions of `esbuild` (`postinstall`). Drizzle Kit generation worked with the installed platform binaries. `bun why @types/node` still resolved only `24.19.5`.
+
+**Lockfile SHA256:** `1c6b7ba2465153cb1f4917d67fdf5d256942030a0b08e809e4a537c974a9a902`
+
+### Database evidence
+
+The official `postgres:18.7-bookworm` tag resolved to image index `sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0`. Docker pulled that exact reference. The Linux amd64 manifest was `sha256:6cac465fdb2d06f43c6ea5460c735aeab0040349dde4999a13b5f50ac48cf774`. Docker inspect confirmed the `forge-p0-db_pgdata` mount at `/var/lib/postgresql`, and `pg` reported `18.7 (Debian 18.7-1.pgdg12+5)`. Compose and `ss -ltn 'sport = :55432'` confirmed only `127.0.0.1:55432` was published.
+
+| Command or check | Observed result |
+|---|---|
+| `bun run db:generate --name=p0_db_fixture` | Generated `0000_p0_db_fixture.sql` and its two metadata files. Review confirmed it creates only `p0_db_fixture`, with a UUID primary key and required sample text. The second generation reported no changes. |
+| Compose `config --quiet` and `up -d --wait --wait-timeout 60`; `bun run db:verify connection` | Compose validated and reported healthy. The host connected through `pg` to PostgreSQL 18.7 and confirmed the disposable role, database and cluster name. |
+| `bun run db:verify migrate` with a temporary Compose override using a different cluster name | Exited 1 on a live local server before applying SQL. After restoring the normal service configuration, `to_regclass` confirmed that both the fixture table and migration history table were absent. |
+| `bun run db:verify connection postgres://192.0.2.1:5432/other` | Exited 1 on argument validation. The command accepts no target URL. A missing password file and the example placeholder also exited 1 before connecting. |
+| `bun run db:verify migrate` against the empty disposable database | Ran Drizzle's PostgreSQL migration runner twice. After each run there was one history row, with the same ID, hash and timestamp. `psql` confirmed the primary key and both required columns. History ID was `1`, timestamp was `1798053664061`, and hash `1ff7504d6ebe34204171a527553e95927e652de89e9728a4289ef9062a818748` matched the SQL file. |
+| `bun run db:verify insert` and `bun run db:verify read <fixture UUID>` | Inserted and selected synthetic row `8dd6a093-22e5-4d3d-bb10-7f9bee844c9d`. A read with an absent UUID exited 1. |
+| Compose `restart postgres`, then `up -d --wait --wait-timeout 60` and the same `read` | Docker retained container `8220865b4ab3` with a new start time. The fixture read passed without a write. |
+| Compose `up -d --force-recreate --wait --wait-timeout 60` and the same `read` | Docker replaced the container with `94829c930f94`, using the same named volume. The fixture read passed without a write. `psql` confirmed one fixture row and the original migration history row. |
+
+### Reproduce the local checks
+
+The verification commands use `.env.db.local`, which is ignored. The file used here was created with mode `0600`. For a new local setup, this example creates a file only if one does not exist. The password is read from the file and does not appear in terminal output. The official image reads it during initial database setup, so replacing the file alone does not change a password stored in an existing volume.
+
+```sh
+(umask 077; set -C; python3 -c 'import secrets; print("FORGE_DB_PASSWORD=" + secrets.token_hex(32))' > .env.db.local)
+
+db_compose() {
+  env -u FORGE_DB_PASSWORD docker compose --env-file .env.db.local -f infra/compose.yaml "$@"
+}
+
+db_compose config --quiet
+db_compose up -d --wait --wait-timeout 60
+bun run db:verify connection
+bun run db:verify migrate
+bun run db:verify insert
+# Copy the ID printed by insert into fixture_id before running these reads.
+bun run db:verify read "$fixture_id"
+db_compose restart postgres
+db_compose up -d --wait --wait-timeout 60
+bun run db:verify read "$fixture_id"
+db_compose up -d --force-recreate --wait --wait-timeout 60
+bun run db:verify read "$fixture_id"
+```
+
+The service was left healthy for review. `db_compose stop postgres` is an option when you are finished inspecting it. It preserves the named volume.
+
+### Workspace checks and files
+
+| Command | Observed result |
+|---|---|
+| `bun install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org` | Passed in the workspace. The lockfile hash matched before and after. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run typecheck` | Passed including the database workspace, the auth compatibility declarations and the web app. Existing strict flags remain in effect. |
+| `bun run test` | All 8 existing tests passed across 2 files. The database verification commands are separate from this suite. |
+| `bun run db:auth-imports` | All three local auth exports resolved as callable functions. No auth instance or provider was used. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run build` | Next.js `16.5.3` production build passed. `/` was generated as static HTML. |
+| Separate fresh copy under `/tmp/opencode` with no existing dependencies, `.next` or secret file | Frozen install using a separate cache, strict typecheck, all 8 tests, auth imports and production build passed. The copied lockfile matched byte for byte after the checks. |
+
+| Path | Purpose |
+|---|---|
+| `package.json`, `bun.lock`, `.env.example` | Explicit commands, exact dependency resolution and a password placeholder. |
+| `infra/compose.yaml` | Pinned local service, readiness check, loopback port and dedicated volume. |
+| `packages/db/package.json`, `packages/db/drizzle.config.ts` | Private workspace pins and SQL generation settings. Generation does not read credentials. |
+| `packages/db/src/schema.ts`, `packages/db/migrations/0000_p0_db_fixture.sql`, `packages/db/migrations/meta/0000_snapshot.json`, `packages/db/migrations/meta/_journal.json` | One synthetic table, reviewed SQL and Drizzle Kit metadata. |
+| `packages/db/src/local-connection.ts`, `packages/db/scripts/verify.ts`, `packages/db/scripts/check-auth-imports.ts` | Fixed local connection and server identity check, explicit migration and fixture commands, and local auth import and type checks. |
+| `docs/adr/0003-database-foundation.md`, `docs/learning/0003-database-foundation.md`, `docs/verification/phase-0.md`, `docs/verification/phase-0-dependencies.tsv` | Decisions, learning notes, results and license inventory. |
+
+**Limits:** The database check used the Linux amd64 image and one disposable bootstrap role. Restart and recreation qualify continuity on an intact volume. Backup and restore, role separation, concurrent migrations, an upgrade from an earlier schema and hosted PostgreSQL compatibility still need evidence. Authentication qualification stops at imports and types. Production schemas, authentication behavior and the P0-03 journal, outbox and cursor work remain separate. A literal clean checkout with Increment C awaits an owner commit. `AGENTS.md` and all six approved requirements documents match their starting versions. No acceptance status advanced, no volume was deleted, and no commit, push, deployment or external provisioning occurred.
