@@ -1,0 +1,20 @@
+{
+  "name": "@forge/db",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@better-auth/drizzle-adapter": "1.7.31",
+    "@better-auth/passkey": "1.7.31",
+    "@types/pg": "8.23.1",
+    "better-auth": "1.7.31",
+    "drizzle-kit": "0.31.11"
+  }
+}
