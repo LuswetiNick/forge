@@ -124,3 +124,75 @@ The final `bun.lock` SHA256 is `b10927b187da9781669214e5925432b0bf1e34916c40190b
 **Changed files and local state:** Created `bun.lock`, initialized `.git/` and populated ignored `node_modules/`. This section was appended to `docs/verification/phase-0.md`. Before and after hashes match for `AGENTS.md`, all six approved requirements documents, both manifests, `tsconfig.json` and both core source files. There is no commit, staged content or remote.
 
 **Blockers and limits:** No blocker remains for the requested Increment A checks. The fresh copy proves a first install from these inputs. A literal clean checkout is pending the owner's first commit. The web build, remaining application dependencies, PostgreSQL and the event store were outside this increment. No canonical acceptance criterion status was advanced.
+
+## 8. P0-02 Increment B: Web Foundation
+
+**Date:** 23 December 2026
+
+**Status:** Verified locally and ready for owner review. P0-02 and Phase 0 Gate A remain open.
+
+**Environment:** Bun 1.5.0, Node v24.19.0, Linux x86_64 and Chrome 159.0.8154.112. The working tree started clean on `main` at `51b5032`, even with `origin/main` after a fetch.
+
+### Dependency resolution
+
+Before creating `apps/web`, the public npm registry confirmed that `@types/node@24.19.5` exists. `bun-types@1.4.0` declares `@types/node: "*"`. Adding the root pin to the old lock kept its nested `26.6.12` copy. An update of just `@types/node` in a scratch copy also kept both versions. Running `bun install --ignore-scripts --registry=https://registry.npmjs.org` from the starter manifests without the old lock generated a lock with one copy. That Bun generated lock was applied to the workspace and passed a frozen install and core typecheck before scaffolding. The final workspace and fresh copy both resolve `24.19.5` for Forge, `bun-types` and the optional `sharp` peer. No root override was needed.
+
+Exact versions were checked against public npm metadata independently of Increment A and then verified by installation and the checks below.
+
+| Package | Exact version | License | Compatibility evidence |
+|---|---|---|---|
+| `next` | `16.5.3` | MIT | Node `>=20.9.0`, React and React DOM `^19.0.0` accepted. Includes declarations. |
+| `react`, `react-dom` | `19.3.1` each | MIT | React DOM requires React `^19.3.1`. |
+| `@types/react`, `@types/react-dom` | `19.3.4`, `19.3.0` | MIT | React DOM declarations require React declarations `^19.3.0`. |
+| `@types/node`, `undici-types` | `24.19.5`, `7.24.6` | MIT | The Node declarations require `>=7.24.0 <7.24.7` for `undici-types`. |
+| `tailwindcss`, `@tailwindcss/postcss` | `4.3.5` each | MIT | The plugin requires this Tailwind version and PostCSS `^8.5.25`. The packages supply their own declarations. |
+| `postcss` | `8.5.35` | MIT | Used by the app and Tailwind plugin. Next.js separately pins its internal PostCSS to `8.5.23`. |
+| `@base-ui/react` | `1.10.0` | MIT | Accepts React, React DOM and React declarations in major 19. Includes its own declarations. |
+| `zod` | `4.6.7` | MIT | Includes its own declarations. Exercised in Bun tests and in the production browser build. |
+| `typescript`, `@types/bun`, `bun-types` | `6.0.3`, `1.4.0`, `1.4.0` | Apache-2.0, MIT, MIT | Starter pins retained. Both TypeScript checks use the local compiler. |
+| shadcn/ui | `base-nova` Collapsible registry item | MIT | The local component imports only `@base-ui/react/collapsible`. The registry item has no package version and declares no extra dependencies. Its source and license are recorded beside the component. |
+
+The [shadcn/ui manual setup](https://ui.shadcn.com/docs/installation/manual), [monorepo guide](https://ui.shadcn.com/docs/monorepo), [Base UI Collapsible docs](https://base-ui.com/react/components/collapsible) and [Tailwind Next.js guide](https://tailwindcss.com/docs/installation/framework-guides/nextjs) informed the setup. The web workspace owns `components.json`, the `@/*` alias and the Tailwind CSS entry. The Tailwind config field is blank for v4. The chosen registry item needs no class merging helper, shadcn CLI package, icons, animations or remote fonts. There is no shared UI package.
+
+`bun.lock` records exact transitive versions, including optional builds for other platforms. The fresh Linux install reported 61 external packages. Their manifests declared MIT, Apache-2.0, LGPL-3.0-or-later, CC-BY-4.0, BlueOak-1.0.0, MPL-2.0, ISC and BSD-3-Clause. The optional Next.js `sharp` dependency pulled in `@img/sharp-libvips-linux-x64@1.3.5` under LGPL-3.0-or-later. The inspected manifests listed `prepare` hooks in `enhanced-resolve@5.27.3` and `lightningcss@1.33.0`; installs ran with scripts disabled. This is a local inventory, not a distribution license review.
+
+**Lockfile SHA256:** `016f2c789845d5a3d01af23013be2d2b839ecba13f39def03305f699c4bd051a`
+
+### Verification results
+
+| Command or check | Observed result |
+|---|---|
+| `bun install --ignore-scripts --registry=https://registry.npmjs.org` and `bun why @types/node` | Installed the app and generated the updated Bun lock. Only Node declarations `24.19.5` resolved. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run typecheck` | Passed. Checks core with the root `tsconfig.json`, generates Next.js route declarations and checks web, including the validation tests. Both use `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. |
+| `bun test packages/core/src` | All 4 existing core tests passed, with 9 assertions. |
+| `bun test apps/web/app/sample-name.test.ts` | All 4 validation tests passed. They cover trimming, both accepted length limits, blank and short values, an oversized value and a value that is not a string. |
+| `bun run test` | All 8 tests passed across 2 files. The command searches `packages` and `apps` so it does not collect vendor tests if the package cache is inside a working copy. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run build` | Passed with Next.js 16.5.3 and Turbopack. `/` was rendered as static content. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run --cwd apps/web start --port 3100`, `curl --fail http://127.0.0.1:3100/` and `ss -ltn 'sport = :3100'` | HTTP 200 and title `Web Foundation \| Forge`. The only listener for that port was `127.0.0.1:3100`. The server was stopped after verification. |
+| Headless Chrome via the Chrome DevTools Protocol | Tab reached the disclosure with a visible focus ring. Enter opened its panel and set `aria-expanded` to `true`; Space closed it and retained focus. Tab reached the sample input. Enter on an empty input showed the minimum length error. Enter on `  Ore  ` showed `Valid sample: Ore`. The page made only local GET requests, with no form request or browser error. Reviewed desktop and 360 pixel screenshots and confirmed no horizontal overflow at 360 pixels. |
+| `bun install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org` | Passed in place with no changes. |
+| `bun install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org --cache-dir="$scratch/cache"` | Passed in a fresh copy under `/tmp/opencode`, with the cache beside the copy and no existing `node_modules` or `.next`. The lock matched the original byte for byte before and after typecheck, all 8 tests and the production build, which all passed there. |
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| `package.json`, `bun.lock` | Register `apps/*`, pin Node declarations, expose the root commands and record the resolved tree. |
+| `.gitignore` | Ignore `next-env.d.ts`, which Next.js regenerates along with its ignored `.next` types. |
+| `apps/web/package.json` | Define the private web workspace, its exact dependencies and the production start command bound to loopback. |
+| `apps/web/tsconfig.json` | Inherit core strictness and add browser libraries, JSX, app aliases and Next.js generated types. |
+| `apps/web/postcss.config.mjs` | Run the Tailwind CSS v4 PostCSS plugin. |
+| `apps/web/components.json` | Tell shadcn/ui where this app keeps its CSS and local components. |
+| `apps/web/components/ui/collapsible.tsx`, `apps/web/components/ui/LICENSE.shadcn` | Provide the shadcn/ui wrapper for the Base UI disclosure and retain its MIT notice. |
+| `apps/web/app/layout.tsx` | Set the document language and metadata, and load global CSS. |
+| `apps/web/app/globals.css` | Load Tailwind, define the smoke page colors and style focus. |
+| `apps/web/app/page.tsx` | Render the original Forge smoke page at `/` with the disclosure and form. |
+| `apps/web/app/sample-name-form.tsx` | Handle form submissions in the browser and announce the Zod result. |
+| `apps/web/app/sample-name.ts`, `apps/web/app/sample-name.test.ts` | Define and test the sample name rules with no browser or server required. |
+| `docs/adr/0002-web-foundation-toolchain.md`, `docs/verification/phase-0.md` | Record the decisions, tradeoffs and verification evidence. |
+
+**Limits:** Verification covered a local production build and one browser. A literal checkout containing these uncommitted changes was unavailable, so reproduction used a fresh copy of the build inputs. The validation tests run through Bun; native `node --test` is not a supported command for the extensionless TypeScript imports. The smoke page has one dark palette. A full accessibility review, application features and database qualification remain outside this increment. `AGENTS.md`, all six approved requirements documents and the existing core files match their starting versions. No canonical acceptance status advanced. No commit, push, deployment or paid provisioning was performed.
+
+### Local development command
+
+`NEXT_TELEMETRY_DISABLED=1 bun run dev` from the root started the web app on `127.0.0.1:3000`. `curl` returned HTTP 200 with the Forge page title, and `ss` confirmed the loopback listener. `apps/web/next.config.ts` disables Next.js agent file generation so `bun run dev` does not add workspace instructions. The root `AGENTS.md` stayed unchanged. Typecheck and all 8 tests passed. The server was stopped after the check.
