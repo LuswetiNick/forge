@@ -1,36 +1,42 @@
 # Forge
 
-An independently authored personal software factory. One owner; controlled repository-specific agent jobs; verification and evidence before delivery. Build from first principles, learn each component, and preserve all approved requirements.
+Forge is a self-hosted engineering workspace for one developer. It brings project planning, repository-scoped coding-agent work, pull request review, and deployment tracking into one place. The goal is to take a task from the backlog to a verified change while keeping the evidence and decisions attached to the work.
 
-## Current milestone: Phase 0A — local engineering discovery
+**Status: early development.** The local web foundation and a small TypeScript domain model are available today. The web app is a preview of the stack; project management, persistence, authentication, agent execution, and live integrations are planned. See [Phase 0 verification](docs/verification/phase-0.md) for the latest checks.
 
-This is not the finished application. No upstream source, templates, tests or commit history were imported. No remote is configured. No providers, actual repositories, secrets, paid services or hosting are connected.
+## What Forge is designed to do
 
-Read the six approved documents in `docs/requirements/`, then [Phase 0 status](docs/verification/phase-0.md), [ADR 0001](docs/adr/0001-greenfield-boundaries.md), and the [first learning exercise](docs/learning/0001-first-slice.md).
+- **Plan across repositories.** Organize projects, milestones, dependencies, and work for both the owner and coding agents in one backlog.
+- **Delegate with clear limits.** Assign work to an agent in an isolated environment scoped to one repository. Review permissions and cost before dispatch, and steer or stop the job while it runs.
+- **Review changes with evidence.** See the diff, test results, and CI checks for the exact revision under review before deciding whether to merge or deploy.
+- **Keep an engineering record.** Follow deployment history and project health, and find the decisions, runbooks, and lessons behind previous changes.
 
-## First local slice
+A project can span several repositories. A task can have multiple jobs, each targeting one repository. Each job keeps its own execution history so the owner can see what changed, what was verified, and what still needs attention. Manual delegation, merge, and deployment are the planned defaults.
 
-A tiny pure TypeScript reducer models renaming a project from versioned facts. It is deliberately **not** the database/event store. The exercise is to understand the difference between a requested command, an accepted fact, and a derived view before introducing PostgreSQL transactions or external calls.
+## Run locally
+
+Use Bun 1.5.0 and Node.js 24, the versions used to verify the current workspace. The preview requires no database or credentials.
 
 ```sh
-bun --version
-bun install    # only with authorised registry access; creates bun.lock
+bun install --frozen-lockfile --ignore-scripts
+bun run dev
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) to try the web foundation preview.
+
+Run the workspace checks from the repository root:
+
+```sh
 bun run typecheck
-bun test
-bun install --frozen-lockfile  # reproducibility check after lock exists
+bun run test
+bun run build
 ```
 
-The initial offline install was blocked by the read-only cache/temp environment; no lockfile exists yet. Before registry access is available, `bun test` runs the isolated smoke exercise with the installed Bun. Do not treat the global compiler or this test as the pinned workspace typecheck. See the verification report for actually run checks. The whole application stack, real DB, durable outbox and SSE have not yet been validated.
+## Repository layout
 
-## Owner's first commit
-
-Inspect the diff, read the learning exercise, and run the checks yourself. After you can explain the reducer, approve this initial scaffold and obtain the actual lockfile:
-
-```sh
-git status
-git add README.md AGENTS.md .gitignore .env.example package.json bun.lock tsconfig.json docs packages
-git diff --cached --stat
-git commit -m "chore: establish Forge greenfield discovery baseline"
-```
-
-No remote push is required; don't add a remote until you choose a private destination.
+| Path | Purpose |
+| --- | --- |
+| [`apps/web`](apps/web) | Next.js App Router preview with React, Tailwind CSS, Base UI, and Zod. |
+| [`packages/core`](packages/core) | Pure TypeScript domain logic, currently a versioned project rename model. |
+| [`docs/requirements`](docs/requirements) | Product scope, application flows, architecture, and acceptance criteria. |
+| [`docs/adr`](docs/adr) · [`docs/verification`](docs/verification) | Architecture decisions and evidence from local checks. |
