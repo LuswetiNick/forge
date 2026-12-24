@@ -9,6 +9,7 @@ export class LocalTargetRefused extends VerificationError {}
 
 export async function withLocalDatabase<Result>(
   run: (client: Client, version: string) => Promise<Result>,
+  afterCloseForVerification?: () => void,
 ): Promise<Result> {
   const contents = await readFile(
     new URL("../../../.env.db.local", import.meta.url),
@@ -62,6 +63,7 @@ export async function withLocalDatabase<Result>(
   } finally {
     try {
       await client.end();
+      afterCloseForVerification?.();
     } catch {
       console.warn("Could not close the disposable PostgreSQL connection cleanly.");
     }

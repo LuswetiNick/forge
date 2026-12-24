@@ -43,6 +43,12 @@ type Intent = Readonly<{
   newEventMetadata: Caller["newEventMetadata"];
 }>;
 
+type Stage = "started" | "receiptClaimed" | "headLocked" | "cursorAllocated" | "writesComplete" | "committed";
+type VerificationHooks = Readonly<{
+  atStage?: (stage: Stage, client: Client) => Promise<void>;
+  afterClose?: () => void;
+}>;
+
 class RejectedCommand extends Error {
   constructor(readonly failure: Failure) {
     super(failure.code);
@@ -120,7 +126,7 @@ async function claimReceipt(client: Client, intent: Intent): Promise<Outcome | n
   return { projectId, eventId: event.value, requestId: request.value, streamVersion, cursor };
 }
 
-async function lockAndReplay(client: Client, command: ProjectCommand) {
+async function lockAndReplay(client: Client, command: ProjectCommand, hooks?: VerificationHooks) {
   const { projectId, expectedVersion } = command;
   const inserted = await client.query(`
     INSERT INTO public.stream_heads (stream_id, stream_kind) VALUES ($1, 'project')
@@ -130,6 +136,7 @@ async function lockAndReplay(client: Client, command: ProjectCommand) {
     SELECT version::text, last_cursor::text FROM public.stream_heads
     WHERE stream_id = $1 FOR UPDATE
   `, [projectId]);
+  await hooks?.atStage?.("headLocked", client);
   const actualVersion = parseStoredVersion(head?.version);
   const headCursor = parseStoredBigint(head?.last_cursor);
   if (actualVersion === null || headCursor === null || (actualVersion === 0 && inserted.rowCount !== 1)) {
@@ -175,8 +182,8 @@ function newEventContext(intent: Intent): ProjectEventContext {
   reject("STORE_INTEGRITY");
 }
 
-async function appendProjectEvent(client: Client, intent: Intent): Promise<Outcome> {
-  const current = await lockAndReplay(client, intent.command);
+async function appendProjectEvent(client: Client, intent: Intent, hooks?: VerificationHooks): Promise<Outcome> {
+  const current = await lockAndReplay(client, intent.command, hooks);
   const decision = decideProject(current, intent.command, newEventContext(intent));
   if (!decision.ok) reject(decision.code === "WRONG_STREAM" ? "STORE_INTEGRITY" : decision.code);
   const fact = parseProjectEvent(decision.value);
@@ -186,6 +193,7 @@ async function appendProjectEvent(client: Client, intent: Intent): Promise<Outco
   if (!updated.ok || updated.value.status !== "created") reject("STORE_INTEGRITY");
 
   const cursor = await allocateCursor(client);
+  await hooks?.atStage?.("cursorAllocated", client);
   const outcome: Outcome = {
     projectId: event.streamId, eventId: event.eventId, requestId: event.requestId,
     streamVersion: event.streamVersion, cursor,
@@ -246,18 +254,22 @@ function failureFrom(error: unknown): Failure {
   return { ok: false, code: "STORE_UNAVAILABLE" };
 }
 
-async function transact(client: Client, intent: Intent): Promise<Result> {
+async function transact(client: Client, intent: Intent, hooks?: VerificationHooks): Promise<Result> {
   await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
   let rollbackNeeded = true;
   try {
+    await hooks?.atStage?.("started", client);
     const prior = await claimReceipt(client, intent);
     if (prior) return { ok: true, value: prior };
-    const outcome = await appendProjectEvent(client, intent);
+    await hooks?.atStage?.("receiptClaimed", client);
+    const outcome = await appendProjectEvent(client, intent, hooks);
+    await hooks?.atStage?.("writesComplete", client);
 
     try {
       const commit = await client.query("COMMIT");
       rollbackNeeded = false;
       if (commit.command !== "COMMIT") reject("STORE_INTEGRITY");
+      await hooks?.atStage?.("committed", client);
     } catch (error) {
       if (error instanceof RejectedCommand) throw error;
       if (error instanceof DatabaseError && error.severity === "ERROR" &&
@@ -274,11 +286,20 @@ async function transact(client: Client, intent: Intent): Promise<Result> {
   }
 }
 
-export async function persistProjectCommand(request: unknown, caller: Caller): Promise<Result> {
+async function persist(request: unknown, caller: Caller, hooks?: VerificationHooks): Promise<Result> {
   try {
     const intent = prepareIntent(request, caller);
-    return await withLocalDatabase(client => transact(client, intent));
+    return await withLocalDatabase(client => transact(client, intent, hooks), hooks?.afterClose);
   } catch (error) {
     return failureFrom(error);
   }
+}
+
+export function persistProjectCommand(request: unknown, caller: Caller): Promise<Result> {
+  return persist(request, caller);
+}
+
+// Only the opt in verification script uses the hooks, on its own guarded connection.
+export function persistProjectCommandForVerification(request: unknown, caller: Caller, hooks: VerificationHooks) {
+  return persist(request, caller, hooks);
 }

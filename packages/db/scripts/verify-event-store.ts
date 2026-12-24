@@ -4,6 +4,8 @@ import { parseProjectEvent } from "@forge/events/project";
 import { VerificationError, withLocalDatabase } from "../src/local-connection";
 import { decodeStoredProjectEvent, parseStoredBigint, readStoredProjectEvents } from "../src/project-journal";
 import { persistProjectCommand } from "../src/project-store";
+import { verifyConcurrency } from "./event-store-concurrency";
+import { verifyRecovery, verifyRestart, writeRestartEvidence } from "./event-store-recovery";
 
 const actor = { kind: "system", id: "phase-0-fixture" };
 
@@ -142,14 +144,19 @@ async function verifyBasic() {
 }
 
 try {
-  if (process.argv.length !== 3 || process.argv[2] !== "basic") {
-    throw new VerificationError("Usage: bun run db:verify-event-store basic");
-  }
-  await verifyBasic();
+  const [action, path, ...extra] = process.argv.slice(2);
+  if (!extra.length && path && action === "restart-write") await writeRestartEvidence(path);
+  else if (!extra.length && path && action === "restart-read") await verifyRestart(path);
+  else if (path === undefined && action === "basic") await verifyBasic();
+  else if (path === undefined && action === "concurrency") await verifyConcurrency();
+  else if (path === undefined && action === "recovery") await verifyRecovery();
+  else throw new VerificationError(
+    "Usage: bun run db:verify-event-store basic|concurrency|recovery|restart-write <evidence-path>|restart-read <evidence-path>",
+  );
 } catch (error) {
   const safeMessage = error instanceof VerificationError ? error.message
     : error instanceof Error && error.name === "AssertionError"
-      ? "Basic event store assertion failed." : "Basic event store verification failed.";
+      ? "Event store assertion failed." : "Event store verification failed.";
   console.error(safeMessage);
   process.exitCode = 1;
 }
