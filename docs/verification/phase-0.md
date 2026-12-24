@@ -345,3 +345,29 @@ No database or server was started for this rerun. The existing checkout, `AGENTS
 The updated `bun.lock` SHA256 stayed `8420e53e4c2e2e62240d3ef2b9295c6299234ef38a7f718c3c63a10dfb5798be` through the frozen install and checks. `AGENTS.md` and all six approved requirements matched the branch base.
 
 This evidence covers pure behavior with synthetic input. `F0-005` still needs real PostgreSQL checks for concurrent append, request deduplication and projection rebuild. Commit ordering, outbox and SSE remain later experiments. This result does not advance the approved parity matrix or close Phase 0 Gate A.
+
+## 12. F0-005 Increment A: Journal schema and migration
+
+**Date:** 24 December 2026
+
+**Status:** `AC-1` passed on the existing disposable cluster. Increment A is ready for owner review. Phase 0 Gate A remains open.
+
+**Target:** The original container `94829c930f94` and volume `forge-p0-db_pgdata`, with PostgreSQL `18.7 (Debian 18.7-1.pgdg12+5)`. The container was stopped at the start. Docker confirmed the approved image, loopback port and volume mount. The existing guard confirmed database, role and cluster `forge_p0_disposable` and PostgreSQL major `18` before allowing any query other than the identity check.
+
+| Check | Observed result |
+|---|---|
+| `bun run db:verify connection` and `bun run db:verify inspect` | Guard passed. Before migration there was one history row, one original synthetic fixture and no `event_clock` table. |
+| `bun run db:generate --name=atomic_event_store` | Generated one migration and snapshot. Drizzle Kit could not serialize a JavaScript bigint default on the first generation attempt. Using SQL `DEFAULT 0` allowed generation while retaining PostgreSQL bigint columns and Drizzle bigint mode. After the seed was added, regeneration reported no schema changes. |
+| `bun run db:verify migrate`, first invocation | The first migration run added history ID `2` and seeded exactly `(true, 0)`. Its second run preserved the two history rows, fixture and clock. Catalog verification initially flagged the named PostgreSQL 18 `NOT NULL` constraints. The script now checks nullability with column metadata and checks other constraints separately. The applied SQL was unchanged. |
+| `bun run db:verify migrate`, corrected verifier | Both runs succeeded with no further migrations or seeds. The catalog returned all five tables and 29 columns with the expected types and nullability, 33 validated primary key, unique, foreign key and check constraints, and 11 valid indexes. The output included the definitions, including restrictive foreign keys and the index limited to events with a correlation ID. |
+| `bun run db:verify read 8dd6a093-22e5-4d3d-bb10-7f9bee844c9d` | The original synthetic row was readable. The ordered fixture snapshot held one row before and after, with the same SHA256 `6cb5ad6b08628554847a8735b9323dbfa8eced5d96464d9471d34d82044e5a49`. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run typecheck` and `bun run test` | Strict typecheck passed. All 54 existing tests passed with 167 assertions across 3 files. |
+
+| History ID | Migration | Drizzle journal timestamp | SQL SHA256 |
+|---|---|---|---|
+| `1` | `0000_p0_db_fixture` | `1798053664061` | `1ff7504d6ebe34204171a527553e95927e652de89e9728a4289ef9062a818748` |
+| `2` | `0001_atomic_event_store` | `1798118181328` | `d697a532b522e462b6e933cf7d3a84c37d4959ce793475e4d9be2d50f06cb71f` |
+
+The original SQL, snapshot and journal entry match the branch base. The new migration adds the five tables and only one seed row. The guarded runner checks existing migration hashes before applying anything, then compares history, fixture and clock across both runs. `AGENTS.md`, all six approved requirements, the Compose file and the lockfile are unchanged.
+
+This evidence covers schema and migration behavior on the disposable bootstrap role. No command writes or advanced clock values were exercised. Application enforcement of finalized receipts and nonempty committed heads, transaction rollback, commit recovery, contention, projection rebuild and production role separation still need evidence. Increments B through D were not started.
