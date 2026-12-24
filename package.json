@@ -11,6 +11,7 @@
     "build": "bun run --cwd apps/web build",
     "db:generate": "bun run --cwd packages/db generate",
     "db:verify": "bun run packages/db/scripts/verify.ts",
+    "db:verify-event-store": "bun run packages/db/scripts/verify-event-store.ts",
     "db:auth-imports": "bun run packages/db/scripts/check-auth-imports.ts"
   },
   "devDependencies": {

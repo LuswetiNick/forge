@@ -371,3 +371,23 @@ This evidence covers pure behavior with synthetic input. `F0-005` still needs re
 The original SQL, snapshot and journal entry match the branch base. The new migration adds the five tables and only one seed row. The guarded runner checks existing migration hashes before applying anything, then compares history, fixture and clock across both runs. `AGENTS.md`, all six approved requirements, the Compose file and the lockfile are unchanged.
 
 This evidence covers schema and migration behavior on the disposable bootstrap role. No command writes or advanced clock values were exercised. Application enforcement of finalized receipts and nonempty committed heads, transaction rollback, commit recovery, contention, projection rebuild and production role separation still need evidence. Increments B through D were not started.
+
+## 13. F0-005 Increment B: Atomic command persistence
+
+**Date:** 24 December 2026
+
+**Status:** `AC-2` passed on the existing disposable PostgreSQL 18.7 cluster. Increment B is ready for owner review. Phase 0 Gate A remains open.
+
+**Revision:** Uncommitted changes on `p0-03-event-store`, based on `538c18c`. The unchanged loopback connection guard verified the database, role, cluster name and server major.
+
+| Check | Observed result |
+|---|---|
+| `bun install --frozen-lockfile --ignore-scripts` | Passed. The lock change adds only the two local workspace links from `@forge/db`. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run typecheck` and `bun run test` | Strict typecheck passed. All 54 tests passed, with 167 assertions across 3 files. |
+| `bun run db:verify-event-store basic` | Passed. Synthetic project `2197ba39-9260-4538-90a3-2b6b141c45f2` was created at stream version `1` and cursor `1`, then renamed at version `2` and cursor `2`. |
+| Stored data | Both events decoded back to the same facts, including millisecond UTC timestamps and their supplied IDs. The projection followed both versions. Independent guarded reads found two events, two finalized receipts, one head and one projection added. The head ended at version `2` and cursor `2`. |
+| Sequential retry | Retrying the original create after the rename with an equivalent trimmed name returned exactly the original result, including its event ID, request ID, version and cursor. The metadata function was not called, and the database snapshot did not change. |
+| Rejected commands | Blank name, invalid actor, malformed event context, rename before creation, same name, duplicate creation and stale version each returned a typed failure. A fresh guarded read after each rejection showed no additional rows or clock advance. The committed project facts, head, projection and receipts remained unchanged. No unfinished receipts or committed version `0` heads were found. |
+| `bun run db:verify inspect` after the run | Both original migration records and the fixture fingerprint were unchanged. The singleton clock held `2`. |
+
+The basic harness proves the sequential write path and rollback on rejection before final writes. It did not inject a lost commit response or connection close failure. Deliberate rejected inserts still need to prove enforcement of important database constraints in subsequent integration tests. Concurrent writers, rollback after partial writes, commit recovery, cross stream cursor ordering, projection rebuilding and restart durability remain pending. The applied migration, core and event contracts, and approved requirements were unchanged.

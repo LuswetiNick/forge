@@ -7,6 +7,8 @@
     "generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@forge/core": "workspace:*",
+    "@forge/events": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1"
   },
