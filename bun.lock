@@ -47,6 +47,16 @@
         "drizzle-kit": "0.31.11",
       },
     },
+    "packages/events": {
+      "name": "@forge/events",
+      "version": "0.0.0",
+      "dependencies": {
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@forge/core": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@alloc/quick-lru": ["@alloc/quick-lru@5.3.0", "", {}, "sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA=="],
@@ -148,6 +158,8 @@
     "@forge/core": ["@forge/core@workspace:packages/core"],
 
     "@forge/db": ["@forge/db@workspace:packages/db"],
+
+    "@forge/events": ["@forge/events@workspace:packages/events"],
 
     "@forge/web": ["@forge/web@workspace:apps/web"],
 

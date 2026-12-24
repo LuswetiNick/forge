@@ -283,3 +283,65 @@ The service was left healthy for review. `db_compose stop postgres` is an option
 | `docs/adr/0003-database-foundation.md`, `docs/learning/0003-database-foundation.md`, `docs/verification/phase-0.md`, `docs/verification/phase-0-dependencies.tsv` | Decisions, learning notes, results and license inventory. |
 
 **Limits:** The database check used the Linux amd64 image and one disposable bootstrap role. Restart and recreation qualify continuity on an intact volume. Backup and restore, role separation, concurrent migrations, an upgrade from an earlier schema and hosted PostgreSQL compatibility still need evidence. Authentication qualification stops at imports and types. Production schemas, authentication behavior and the P0-03 journal, outbox and cursor work remain separate. A literal clean checkout with Increment C awaits an owner commit. `AGENTS.md` and all six approved requirements documents match their starting versions. No acceptance status advanced, no volume was deleted, and no commit, push, deployment or external provisioning occurred.
+
+## 10. P0-02 merged commit verification
+
+**Date:** 24 December 2026
+
+**Status:** P0-02 closed for local toolchain qualification by the owner. Section 9 contains the existing disposable PostgreSQL evidence. Phase 0 Gate A remains open.
+
+PR #2 was verified in a detached Git worktree at `5ee1fb02bd94d006561ede25f65d45907179f1a0`, confirmed on `origin/main`. The worktree began clean with no `node_modules`, `.next` or `.env.db.local`. The checks ran on Linux x64 with Bun `1.5.0`, Node `24.19.0` and Git `2.53.0`, using a separate home and initially empty Bun cache. The check environment contained only the tool path, scratch home and `NEXT_TELEMETRY_DISABLED=1`. The registry was used for anonymous package downloads.
+
+| Check | Observed result |
+|---|---|
+| `bun install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org --cache-dir="$HOME/cache"` | Passed. Bun reported 138 packages installed. |
+| `bun run typecheck` | Passed. Root and web TypeScript checks used the locked `6.0.3` compiler with `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. Next.js generated route types. |
+| `bun run test` | 8 passed, 0 failed, 9 assertions across 2 files. |
+| `bun run db:auth-imports` | Passed. Better Auth, passkey and Drizzle adapter exports loaded. This checks imports and types, with no auth session or provider call. |
+| `bun run build` | Passed with Next.js `16.5.3` and Turbopack. `/` and `/_not-found` were prerendered as static content. |
+| `cmp` against `git show HEAD:bun.lock` and `git status --porcelain` | Exact byte match after installation and again after all checks. The checkout was clean before the report and design drafts were added. |
+
+`bun.lock` SHA256 before and after: `1c6b7ba2465153cb1f4917d67fdf5d256942030a0b08e809e4a537c974a9a902`.
+
+### Dependency license evidence and limits
+
+Compared the [committed inventory](phase-0-dependencies.tsv) with the distinct external package names and versions in `bun.lock` and with installed package manifests. All 277 distinct name and version pairs had matching inventory rows, 20 direct and 257 transitive. All 138 Linux x64 packages matched the installed flag and declared license. The remaining 139 rows retain the registry evidence from Section 9; their package contents were outside this install.
+
+| Installed package | Declaration and evidence |
+|---|---|
+| `@img/sharp-libvips-linux-x64@1.3.5` | `LGPL-3.0-or-later`. Contains `lib/libvips-cpp.so.8.18.8`, a `versions.json` and a README with component license terms. The package contains no standalone `LICENSE`, `COPYING` or `NOTICE` file. The README names LGPL components, Cairo under MPL 1.1 and AOM with separate patent terms, among others. |
+| `lightningcss@1.33.0`, `lightningcss-linux-x64-gnu@1.33.0` | `MPL-2.0`. Both packages contain a `LICENSE` file. |
+| `caniuse-lite@1.0.30001835` | `CC-BY-4.0`. Contains a `LICENSE` file. |
+| `graceful-fs@4.2.12` | `BlueOak-1.0.0`. Contains `LICENSE.md`. |
+| Local shadcn wrapper | `apps/web/components/ui/LICENSE.shadcn` retains the MIT notice. The wrapper is outside the npm counts. |
+
+Package declarations and spot checks establish the local inventory, not distribution clearance. Before distributing an artifact, identify what it ships and review the applicable notices, attribution and source obligations, including libraries bundled in native binaries. The PostgreSQL image and its operating system packages are outside the npm inventory. The production build confirms compilation; it does not establish that the native packages are included in, or excluded from, a distribution.
+
+No database or server was started for this rerun. The existing checkout, `AGENTS.md` and the six approved requirements were left intact. No credentials, production infrastructure, commit or push were used.
+
+## 11. F0-004 pure project event verification
+
+**Date:** 24 December 2026
+
+**Status:** All five slice criteria passed locally. Ready for owner review.
+
+**Revision:** Uncommitted changes on `p0-03-project-events`, based on `5ee1fb02bd94d006561ede25f65d45907179f1a0`. Linux x64, Bun `1.5.0`, Node `24.19.0`, TypeScript `6.0.3`.
+
+| Criterion | Observed evidence |
+|---|---|
+| `AC-1` | `packages/events/src/project.test.ts` drives the public package entry points from an absent project through creation and two renames. The project ID is preserved and versions advance from `0` to `3`. |
+| `AC-2` | Project codec tests cover unknown and missing fields, incorrect field types, UUIDv4 and UTC timestamp rules, name normalization and bounds, and unsupported schema versions. Sixty emoji pass the 120 UTF16 code unit bound; sixty one fail. Strict TypeScript checks the three schema outputs against the domain types with `satisfies`. |
+| `AC-3` | `packages/core/src/project.test.ts` covers wrong stream, stale version, illegal transitions, duplicates, gaps, reversed history and exhaustion. The codec tests reject unsafe stream versions and confirm a rename to the same trimmed name fails. Failures return a stable code with no replacement state or event. |
+| `AC-4` | The core test repeats a decision on frozen inputs. The codec tests compare JSON replay with incremental application, including equal and decreasing timestamps. Raw replay decodes and applies each entry before reading the next, per owner review. It returns the first failure with its zero based index and no state. A test proves a later malformed event is never read after an earlier transition failure. |
+| `AC-5` | Both package exports resolve in tests. Bun's import scan found no runtime imports in core and only `zod` in events. The core manifest has no runtime dependencies. Workspace installation, strict typecheck, all tests and the web build passed. |
+
+| Command | Observed result |
+|---|---|
+| `bun install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org --cache-dir=/tmp/opencode/forge-p002.Bp9jxG/cache` | Passed after generating the workspace lock change with Bun. Existing external lock entries are unchanged and the events workspace uses the existing Zod pin `4.6.7`. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run typecheck` | Passed for all workspace TypeScript and Next.js route types. |
+| `bun run test` | 54 passed, 0 failed, 167 assertions across 3 files. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run build` | Passed with Next.js `16.5.3`; `/` and `/_not-found` were prerendered as static content. |
+
+The updated `bun.lock` SHA256 stayed `8420e53e4c2e2e62240d3ef2b9295c6299234ef38a7f718c3c63a10dfb5798be` through the frozen install and checks. `AGENTS.md` and all six approved requirements matched the branch base.
+
+This evidence covers pure behavior with synthetic input. `F0-005` still needs real PostgreSQL checks for concurrent append, request deduplication and projection rebuild. Commit ordering, outbox and SSE remain later experiments. This result does not advance the approved parity matrix or close Phase 0 Gate A.

@@ -2,5 +2,8 @@
   "name": "@forge/core",
   "private": true,
   "version": "0.0.0",
-  "type": "module"
+  "type": "module",
+  "exports": {
+    "./project": "./src/project.ts"
+  }
 }
