@@ -4,6 +4,7 @@ import { parseProjectCommand, parseProjectEvent, parseProjectEventContext, parse
 import { DatabaseError, type Client } from "pg";
 import { LocalTargetRefused, withLocalDatabase } from "./local-connection";
 import { parseStoredBigint, parseStoredVersion, readStoredProjectEvents, replayStoredProject } from "./project-journal";
+import { projectCreatedEffect, projectCreatedEffectKey } from "./project-outbox";
 
 type Outcome = Readonly<{
   projectId: string;
@@ -225,11 +226,10 @@ async function appendProjectEvent(client: Client, intent: Intent, hooks?: Verifi
   if (receipt.rowCount !== 1) reject("STORE_INTEGRITY");
 
   if (event.type === "project.created") {
-    const effectType = "project.created.fixture";
     const queued = await client.query(`
       INSERT INTO public.outbox (effect_key, event_id, effect_type, state)
       VALUES ($1, $2, $3, 'pending')
-    `, [`${effectType}:${event.eventId}`, event.eventId, effectType]);
+    `, [projectCreatedEffectKey(event.eventId), event.eventId, projectCreatedEffect]);
     if (queued.rowCount !== 1) reject("STORE_INTEGRITY");
   }
 
