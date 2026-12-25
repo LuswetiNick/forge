@@ -127,3 +127,11 @@ export const outbox = pgTable("outbox", {
   check("outbox_state", sql`${table.state} IN ('pending', 'completed')`),
   check("outbox_completion_shape", sql`(${table.state} = 'completed') = (${table.completedAt} IS NOT NULL)`),
 ]);
+
+export const fakeEffectReceipts = pgTable("p0_fake_effect_receipts", {
+  effectKey: text("effect_key").primaryKey(),
+  receiptId: uuid("receipt_id").notNull(),
+  appliedAt: timestamp("applied_at", { withTimezone: true, precision: 3, mode: "string" }).notNull(),
+}, table => [
+  unique("p0_fake_effect_receipts_receipt_unique").on(table.receiptId),
+]);

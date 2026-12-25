@@ -5,6 +5,7 @@ import { VerificationError, withLocalDatabase } from "../src/local-connection";
 import { decodeStoredProjectEvent, parseStoredBigint, readStoredProjectEvents } from "../src/project-journal";
 import { persistProjectCommand } from "../src/project-store";
 import { verifyConcurrency } from "./event-store-concurrency";
+import { verifyOutboxRecovery } from "./event-store-outbox";
 import { verifyRecovery, verifyRestart, writeRestartEvidence } from "./event-store-recovery";
 
 const actor = { kind: "system", id: "phase-0-fixture" };
@@ -162,8 +163,9 @@ try {
   else if (path === undefined && action === "basic") await verifyBasic();
   else if (path === undefined && action === "concurrency") await verifyConcurrency();
   else if (path === undefined && action === "recovery") await verifyRecovery();
+  else if (path === undefined && action === "outbox") await verifyOutboxRecovery();
   else throw new VerificationError(
-    "Usage: bun run db:verify-event-store basic|concurrency|recovery|restart-write <evidence-path>|restart-read <evidence-path>",
+    "Usage: bun run db:verify-event-store basic|concurrency|recovery|outbox|restart-write <evidence-path>|restart-read <evidence-path>",
   );
 } catch (error) {
   const safeMessage = error instanceof VerificationError ? error.message

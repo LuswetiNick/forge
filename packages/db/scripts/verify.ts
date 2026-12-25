@@ -8,12 +8,14 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import type { Client } from "pg";
 import { VerificationError, withLocalDatabase } from "../src/local-connection";
-import { commandReceipts, eventClock, events, fixtures, outbox, projectProjections, streamHeads } from "../src/schema";
+import {
+  commandReceipts, eventClock, events, fakeEffectReceipts, fixtures, outbox, projectProjections, streamHeads,
+} from "../src/schema";
 
 const migrationsFolder = fileURLToPath(new URL("../migrations", import.meta.url));
 const sample = "Forge database foundation fixture";
 const journalTables = [commandReceipts, events, projectProjections, streamHeads];
-const storeTables = [...journalTables, eventClock, outbox];
+const storeTables = [...journalTables, eventClock, outbox, fakeEffectReceipts];
 
 async function inspectDatabase(client: Client) {
   const { rows: [relations] } = await client.query<{
@@ -21,11 +23,13 @@ async function inspectDatabase(client: Client) {
     fixture: boolean;
     clock: boolean;
     outbox: boolean;
+    fakeReceipts: boolean;
   }>(`
     SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS history,
       to_regclass('public.p0_db_fixture') IS NOT NULL AS fixture,
       to_regclass('public.event_clock') IS NOT NULL AS clock,
-      to_regclass('public.outbox') IS NOT NULL AS outbox
+      to_regclass('public.outbox') IS NOT NULL AS outbox,
+      to_regclass('public.p0_fake_effect_receipts') IS NOT NULL AS "fakeReceipts"
   `);
   const history = relations?.history
     ? (await client.query<{ id: number; hash: string; created_at: string }>(
@@ -42,21 +46,33 @@ async function inspectDatabase(client: Client) {
       "SELECT singleton, last_cursor::text AS cursor FROM public.event_clock ORDER BY singleton",
     )).rows
     : null;
-  return { history, fixture, clock, hasOutbox: relations?.outbox === true };
+  return {
+    history, fixture, clock, hasOutbox: relations?.outbox === true, hasFakeReceipts: relations?.fakeReceipts === true,
+  };
 }
 
-function printState(label: string, { history, fixture, clock, hasOutbox }: Awaited<ReturnType<typeof inspectDatabase>>) {
+function printState(
+  label: string,
+  { history, fixture, clock, hasOutbox, hasFakeReceipts }: Awaited<ReturnType<typeof inspectDatabase>>,
+) {
   const fixtureHash = fixture === null ? null
     : createHash("sha256").update(JSON.stringify(fixture)).digest("hex");
-  console.log(`${label}: ${JSON.stringify({ history, fixtureRows: fixture?.length ?? null, fixtureHash, clock, hasOutbox })}`);
+  console.log(`${label}: ${JSON.stringify({
+    history, fixtureRows: fixture?.length ?? null, fixtureHash, clock, hasOutbox, hasFakeReceipts,
+  })}`);
 }
 
 async function inspectStoreRows(client: Client, state: Awaited<ReturnType<typeof inspectDatabase>>) {
   const expectedEmpty = { count: "0", hash: createHash("sha256").update("").digest("hex") };
   const snapshots = [];
-  for (const table of [...journalTables, outbox]) {
+  const tables = [
+    ...journalTables.map(table => ({ table, exists: state.clock !== null })),
+    { table: outbox, exists: state.hasOutbox },
+    { table: fakeEffectReceipts, exists: state.hasFakeReceipts },
+  ];
+  for (const { table, exists } of tables) {
     const name = getTableConfig(table).name;
-    if (!(table === outbox ? state.hasOutbox : state.clock !== null)) {
+    if (!exists) {
       snapshots.push({ name, ...expectedEmpty });
       continue;
     }
@@ -131,11 +147,12 @@ async function verifyMigrations(client: Client) {
   const before = await inspectDatabase(client);
   printState("Before migration", before);
   const applied = ({ history }: typeof before) => history.map(({ hash, created_at }) => ({ hash, created_at }));
-  if (expected.length !== 3 ||
+  if (expected.length !== 4 ||
     !isDeepStrictEqual(applied(before), expected.slice(0, before.history.length)) ||
     (before.fixture !== null) !== (before.history.length >= 1) ||
     (before.clock !== null) !== (before.history.length >= 2) ||
-    before.hasOutbox !== (before.history.length >= 3)) {
+    before.hasOutbox !== (before.history.length >= 3) ||
+    before.hasFakeReceipts !== (before.history.length >= 4)) {
     throw new VerificationError("Existing migration history or tables do not match the reviewed migrations.");
   }
 
@@ -148,7 +165,7 @@ async function verifyMigrations(client: Client) {
     !isDeepStrictEqual(first.history.slice(0, before.history.length), before.history) ||
     !isDeepStrictEqual(first.fixture, before.fixture ?? []) ||
     !isDeepStrictEqual(first.clock, before.clock ?? [{ singleton: true, cursor: "0" }]) ||
-    first.clock?.length !== 1 || !first.clock[0]?.singleton || !first.hasOutbox ||
+    first.clock?.length !== 1 || !first.clock[0]?.singleton || !first.hasOutbox || !first.hasFakeReceipts ||
     !isDeepStrictEqual(await inspectStoreRows(client, first), previousRows)) {
     throw new VerificationError("First run did not preserve existing history, fixture or store rows.");
   }

@@ -528,3 +528,22 @@ The separate code and evidence review is recorded in [the handover review](../re
 | Workspace | Strict `bun run typecheck`, all 54 unit tests with 167 assertions, and `git diff --check` passed. |
 
 Reproduce with `bun run db:verify migrate`, then `bun run db:verify-event-store` with `basic`, `concurrency` and `recovery` in that order, followed by another migration check. Run the database checks serially. Local logs are in `/tmp/opencode/forge-f0006-a.HJKvkD/`. The prior migrations, fixture and synthetic rows were preserved. The service was returned to its initial stopped state after a guarded query found zero other client sessions. No provider calls or SSE behavior were exercised. Phase 0 Gate A and canonical acceptance statuses remain open.
+
+## 18. F0-006 Increment B: Recover the fake effect
+
+**Date:** 25 December 2026
+
+**Status:** `AC-2` passed on guarded local PostgreSQL 18.7. Ready for owner review.
+
+**Revision:** Working tree on `p0-03-outbox-recovery` at `6b6742e`. The existing service and `forge-p0-db_pgdata` volume were reused.
+
+| Check | Observed result |
+|---|---|
+| `bun run db:verify migrate` | Migration `0003_p0_fake_effect_receipts` added an empty receipt table with three required columns and two unique keys. The fixture, 15 existing outbox rows, journal, head, projection and command receipt fingerprints, and cursor `89` were unchanged on both passes. |
+| Exit before effect | The child reached the call boundary and exited with code `61`. An independent connection saw a pending intent without a receipt. A fresh child applied the effect once and completed the intent. Cursors were `90` and `112` in two runs. |
+| Exit after effect commit | The child exited with code `62` after PostgreSQL confirmed the receipt insert. The observer saw the committed receipt and no completion. A fresh child reused that exact receipt ID and time and wrote completion without reaching the effect call. Cursors were `91` and `113`. |
+| Failed receipt lookup | A separate connection locked the fake receipt table. The child’s receipt query failed with SQLSTATE `55P03` and returned `OUTCOME_UNKNOWN`. The child did not reach the effect call. The intent stayed pending without a receipt. After the lock was released, a fresh child ran the effect once and completed the intent at cursors `92` and `114`. |
+| Manual worker and regressions | `bun run db:run-project-outbox 372057e0-3579-4aa9-b87e-5224bf6e9cd0` completed the synthetic intent created by `basic`. An identical manual run returned the same completion. `basic`, `concurrency` and `recovery` passed. The final migration rerun preserved all 36 intents, seven fake receipts and cursor `114`. |
+| Workspace | Frozen Bun install, strict typecheck, all 54 unit tests with 167 assertions, and `git diff --check` passed. Drizzle regeneration found no schema changes. |
+
+Reproduce with `bun run db:verify migrate`, then `bun run db:verify-event-store outbox`. Run these commands serially on the existing disposable service. The verification harness launches fresh child processes, checks their exit codes, and waits for each child to exit before the next run. Logs are in `/tmp/opencode/forge-f0006-b.n6wvdY/`. The service was returned to its initial stopped state after the guard confirmed zero other client sessions. The synthetic rows and volume were kept. This demonstrates two commit boundaries on one cluster and a real receipt query failure. It does not qualify an external provider, worker concurrency or SSE reconnect.

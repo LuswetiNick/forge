@@ -22,6 +22,13 @@
       "when": 1798195132990,
       "tag": "0002_project_outbox",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798196225202,
+      "tag": "0003_p0_fake_effect_receipts",
+      "breakpoints": true
     }
   ]
 }
