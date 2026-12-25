@@ -108,3 +108,22 @@ export const projectProjections = pgTable("project_projections", {
   check("project_projections_name_length", sql`char_length(${table.name}) BETWEEN 1 AND 120`),
   check("project_projections_safe_version", sql`${table.version} BETWEEN 1 AND 9007199254740991`),
 ]);
+
+export const outbox = pgTable("outbox", {
+  effectKey: text("effect_key").primaryKey(),
+  eventId: uuid("event_id").notNull(),
+  effectType: text("effect_type").notNull(),
+  state: text("state").notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true, precision: 3, mode: "string" }),
+}, table => [
+  foreignKey({
+    name: "outbox_event_fk",
+    columns: [table.eventId],
+    foreignColumns: [events.eventId],
+  }).onDelete("restrict"),
+  unique("outbox_event_unique").on(table.eventId),
+  check("outbox_fixture_effect", sql`${table.effectType} = 'project.created.fixture'`),
+  check("outbox_effect_key", sql`${table.effectKey} = ${table.effectType} || ':' || ${table.eventId}::text`),
+  check("outbox_state", sql`${table.state} IN ('pending', 'completed')`),
+  check("outbox_completion_shape", sql`(${table.state} = 'completed') = (${table.completedAt} IS NOT NULL)`),
+]);

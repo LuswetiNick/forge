@@ -224,6 +224,15 @@ async function appendProjectEvent(client: Client, intent: Intent, hooks?: Verifi
   `, [event.requestId, JSON.stringify(outcome), intent.actorKey, intent.scopeKey, intent.key]);
   if (receipt.rowCount !== 1) reject("STORE_INTEGRITY");
 
+  if (event.type === "project.created") {
+    const effectType = "project.created.fixture";
+    const queued = await client.query(`
+      INSERT INTO public.outbox (effect_key, event_id, effect_type, state)
+      VALUES ($1, $2, $3, 'pending')
+    `, [`${effectType}:${event.eventId}`, event.eventId, effectType]);
+    if (queued.rowCount !== 1) reject("STORE_INTEGRITY");
+  }
+
   return outcome;
 }
 

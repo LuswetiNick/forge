@@ -19,14 +19,15 @@ async function projections(client: Client) {
 
 async function authoritativeState(client: Client) {
   const { rows: [state] } = await client.query<{
-    clock: string; events: string; heads: string; receipts: string;
+    clock: string; events: string; heads: string; receipts: string; outbox: string;
   }>(`
     SELECT
       (SELECT row_to_json(c)::text FROM public.event_clock c) AS clock,
       (SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.cursor), '[]'::jsonb)::text FROM public.events e) AS events,
       (SELECT coalesce(jsonb_agg(to_jsonb(h) ORDER BY h.stream_id), '[]'::jsonb)::text FROM public.stream_heads h) AS heads,
       (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.actor_key, r.scope_key, r.idempotency_key), '[]'::jsonb)::text
-         FROM public.command_receipts r) AS receipts
+         FROM public.command_receipts r) AS receipts,
+      (SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.effect_key), '[]'::jsonb)::text FROM public.outbox o) AS outbox
   `);
   ok(state);
   return state;

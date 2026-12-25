@@ -38,13 +38,14 @@ function rejected(result: Result, code: string) {
 async function snapshot(client: Client) {
   const { rows: [state] } = await client.query<{
     cursor: string; events: string; heads: string; projections: string; receipts: string;
-    unfinished: string; empty_heads: string;
+    unfinished: string; empty_heads: string; outbox: string;
   }>(`
     SELECT last_cursor::text AS cursor,
       (SELECT count(*)::text FROM public.events) AS events,
       (SELECT count(*)::text FROM public.stream_heads) AS heads,
       (SELECT count(*)::text FROM public.project_projections) AS projections,
       (SELECT count(*)::text FROM public.command_receipts) AS receipts,
+      (SELECT count(*)::text FROM public.outbox) AS outbox,
       (SELECT count(*)::text FROM public.command_receipts WHERE outcome IS NULL) AS unfinished,
       (SELECT count(*)::text FROM public.stream_heads WHERE version = 0) AS empty_heads
     FROM public.event_clock WHERE singleton = true
@@ -54,7 +55,7 @@ async function snapshot(client: Client) {
   equal(state.empty_heads, "0", "No committed version zero heads.");
   return {
     cursor: BigInt(state.cursor), events: BigInt(state.events), heads: BigInt(state.heads),
-    projections: BigInt(state.projections), receipts: BigInt(state.receipts),
+    projections: BigInt(state.projections), receipts: BigInt(state.receipts), outbox: BigInt(state.outbox),
   };
 }
 
@@ -66,11 +67,14 @@ function checkDelta(label: string, before: Snapshot, after: Snapshot, events: bi
     heads: after.heads - before.heads,
     projections: after.projections - before.projections,
     receipts: after.receipts - before.receipts,
+    outbox: after.outbox - before.outbox,
     cursor: after.cursor - before.cursor,
   };
-  deepStrictEqual(delta, { events, heads: projects, projections: projects, receipts: events, cursor: events });
+  deepStrictEqual(delta, {
+    events, heads: projects, projections: projects, receipts: events, outbox: projects, cursor: events,
+  });
   console.log(`${label}: events +${delta.events}, heads +${delta.heads}, projections +${delta.projections}, ` +
-    `receipts +${delta.receipts}, cursor ${before.cursor} to ${after.cursor}.`);
+    `receipts +${delta.receipts}, outbox +${delta.outbox}, cursor ${before.cursor} to ${after.cursor}.`);
 }
 
 export function signal<Value>() {
@@ -246,7 +250,7 @@ async function verifyRollback(observer: Client) {
       if (stage !== "writesComplete") return;
       deepStrictEqual(await snapshot(client), {
         cursor: baseline.cursor + 1n, events: baseline.events + 1n, heads: baseline.heads + 1n,
-        projections: baseline.projections + 1n, receipts: baseline.receipts + 1n,
+        projections: baseline.projections + 1n, receipts: baseline.receipts + 1n, outbox: baseline.outbox + 1n,
       });
       deepStrictEqual(await snapshot(observer), baseline);
       injected = true;
@@ -389,7 +393,8 @@ async function verifyConstraints(observer: Client) {
       `;
       const args = (stream: string, version: string, cursor: bigint, payload = '{"name":"Synthetic probe"}') =>
         [randomUUID(), stream, version, String(cursor), at, randomUUID(), payload];
-      await client.query(event, args(id, "1", before.cursor + 1n));
+      const firstEvent = args(id, "1", before.cursor + 1n);
+      await client.query(event, firstEvent);
       await rejectedInsert(client, event, args(id, "2", before.cursor + 1n), "23505", "events_cursor_unique");
       await rejectedInsert(client, event, args(id, "1", before.cursor + 2n), "23505", "events_stream_version_unique");
       await rejectedInsert(client, event, args(randomUUID(), "1", before.cursor + 2n), "23503", "events_stream_fk");
@@ -403,6 +408,19 @@ async function verifyConstraints(observer: Client) {
       `, [`project:${id}`, randomUUID(), "0".repeat(64), randomUUID()], "23514", "command_receipts_finalized_shape");
       await rejectedInsert(client, "INSERT INTO public.event_clock (singleton, last_cursor) VALUES (true, 0)",
         [], "23505", "event_clock_pkey");
+
+      const insertIntent = `
+        INSERT INTO public.outbox (effect_key, event_id, effect_type, state)
+        VALUES ($1, $2, 'project.created.fixture', $3)
+      `;
+      const eventId = firstEvent[0];
+      const effectKey = `project.created.fixture:${eventId}`;
+      const missingEvent = randomUUID();
+      await rejectedInsert(client, insertIntent, [effectKey, eventId, "completed"],
+        "23514", "outbox_completion_shape");
+      await rejectedInsert(client, insertIntent, ["wrong-key", eventId, "pending"], "23514", "outbox_effect_key");
+      await rejectedInsert(client, insertIntent, [`project.created.fixture:${missingEvent}`, missingEvent, "pending"],
+        "23503", "outbox_event_fk");
     } finally {
       await client.query("ROLLBACK");
     }

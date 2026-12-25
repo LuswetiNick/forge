@@ -509,3 +509,22 @@ After the fixture fix, the frozen install, strict typecheck, 54 unit tests (167 
 To reproduce, start the existing disposable service as in section 9. Run `db:verify-event-store` with `basic`, `concurrency`, then `recovery`, each via `bun run`. Run `restart-write` with a new file path under a private scratch directory. Use the Compose restart and health check from Increment D in the specification, then run `restart-read` with the same file path. Run `db:verify migrate` afterward and compare the migration and fixture evidence.
 
 The separate code and evidence review is recorded in [the handover review](../reviews/2026-12-25-p0-03-event-store.md). This verification does not change canonical acceptance statuses.
+
+## 17. F0-006 Increment A: Atomic outbox intent
+
+**Date:** 25 December 2026
+
+**Status:** `AC-1` passed on the guarded local PostgreSQL 18.7 service. Ready for owner review.
+
+**Revision:** Working tree on `p0-03-event-store` at `5c3162d`. The existing service used port `127.0.0.1:55432` and volume `forge-p0-db_pgdata`. The connection guard verified the database, role, cluster and server major.
+
+| Check | Observed result |
+|---|---|
+| `bun run db:verify migrate`, first invocation | Applied `0002_project_outbox` as migration `3`. The sixth verified store table had five columns, seven validated constraints and two valid unique indexes. The second migration pass changed nothing. Both passes preserved the original fixture, 70 events and receipts, 55 heads and projections, and cursor `70`. The outbox had zero rows, so prior events were not backfilled. |
+| `bun run db:verify-event-store basic` | Project `76e31294-d57f-4776-874e-663a20602d64` created event `d23c1603-0932-4506-b5b3-ccb065a2e597` at cursor `71`. Exactly one pending row referenced that event and its cursor. The rename at cursor `72` added no intent. The equivalent create retry returned the original receipt, generated no metadata and added no row. Rejected writes left counts and cursor unchanged. |
+| `bun run db:verify-event-store concurrency` | The writer saw its event, receipt, head, projection, intent and clock increment before SQLSTATE `22012`. An independent connection saw none of them. After rollback the cursor stayed at `76`, and the original key then committed one intent at `77`. Competing creates and concurrent identical commands each yielded one intent. Retrying after a simulated lost commit acknowledgment added no intent. PostgreSQL rejected an invalid key, a missing event reference and completion without a timestamp. |
+| `bun run db:verify-event-store recovery` | Both rebuilds matched all 68 projects and left the journal, receipts, heads, clock and outbox unchanged. The failure and writer contention checks also passed. |
+| Migration rerun and older receipt | Both passes preserved cursor `89`, all 15 pending intents, 89 events and receipts, 70 heads and projections, and the original fixture. A guarded retry of a create from cursor `1` returned the preexisting receipt without enqueueing work or moving the cursor. Drizzle regeneration reported no schema changes. |
+| Workspace | Strict `bun run typecheck`, all 54 unit tests with 167 assertions, and `git diff --check` passed. |
+
+Reproduce with `bun run db:verify migrate`, then `bun run db:verify-event-store` with `basic`, `concurrency` and `recovery` in that order, followed by another migration check. Run the database checks serially. Local logs are in `/tmp/opencode/forge-f0006-a.HJKvkD/`. The prior migrations, fixture and synthetic rows were preserved. The service was returned to its initial stopped state after a guarded query found zero other client sessions. No provider calls or SSE behavior were exercised. Phase 0 Gate A and canonical acceptance statuses remain open.

@@ -17,13 +17,14 @@ async function snapshot() {
   return withLocalDatabase(async client => {
     const { rows: [state] } = await client.query<{
       cursor: string; events: string; heads: string; projections: string; receipts: string;
-      unfinished: string; empty_heads: string;
+      unfinished: string; empty_heads: string; outbox: string;
     }>(`
       SELECT last_cursor::text AS cursor,
         (SELECT count(*)::text FROM public.events) AS events,
         (SELECT count(*)::text FROM public.stream_heads) AS heads,
         (SELECT count(*)::text FROM public.project_projections) AS projections,
         (SELECT count(*)::text FROM public.command_receipts) AS receipts,
+        (SELECT count(*)::text FROM public.outbox) AS outbox,
         (SELECT count(*)::text FROM public.command_receipts WHERE outcome IS NULL) AS unfinished,
         (SELECT count(*)::text FROM public.stream_heads WHERE version = 0) AS empty_heads
       FROM public.event_clock WHERE singleton = true
@@ -96,6 +97,15 @@ async function verifyBasic() {
       { idempotency_key: renameRequest.idempotencyKey, request_id: renamed.value.requestId,
         outcome: renamed.value, finalized: true },
     ]);
+    const { rows: intents } = await client.query(`
+      SELECT o.effect_key, o.event_id, o.effect_type, o.state, o.completed_at, e.cursor::text
+      FROM public.outbox o JOIN public.events e ON e.event_id = o.event_id
+      WHERE e.stream_id = $1
+    `, [projectId]);
+    deepStrictEqual(intents, [{
+      effect_key: `project.created.fixture:${created.value.eventId}`, event_id: created.value.eventId,
+      effect_type: "project.created.fixture", state: "pending", completed_at: null, cursor: created.value.cursor,
+    }]);
   });
   await verifyCommittedProject();
 
@@ -103,7 +113,8 @@ async function verifyBasic() {
   deepStrictEqual(afterWrites, {
     cursor: renamed.value.cursor, events: String(BigInt(before.events) + 2n),
     heads: String(BigInt(before.heads) + 1n), projections: String(BigInt(before.projections) + 1n),
-    receipts: String(BigInt(before.receipts) + 2n), unfinished: "0", empty_heads: "0",
+    receipts: String(BigInt(before.receipts) + 2n), outbox: String(BigInt(before.outbox) + 1n),
+    unfinished: "0", empty_heads: "0",
   });
 
   let retryMetadataCalls = 0;
@@ -138,6 +149,7 @@ async function verifyBasic() {
   console.log(`Created synthetic project ${projectId} at version 1, cursor ${created.value.cursor}.`);
   console.log(`Renamed it at version 2, cursor ${renamed.value.cursor}.`);
   console.log("Stored events round tripped exactly. The projection and both finalized receipts matched.");
+  console.log(`One pending outbox intent references the create event ${created.value.eventId} and its cursor.`);
   console.log("Identical retry returned the original outcome without new metadata or writes.");
   console.log(`Rejected: ${rejectedWrites.map(rejected => rejected.code).join(", ")}.`);
   console.log("No additional durable state, unfinished receipts or version zero heads.");
