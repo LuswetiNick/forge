@@ -371,3 +371,160 @@ This evidence covers pure behavior with synthetic input. `F0-005` still needs re
 The original SQL, snapshot and journal entry match the branch base. The new migration adds the five tables and only one seed row. The guarded runner checks existing migration hashes before applying anything, then compares history, fixture and clock across both runs. `AGENTS.md`, all six approved requirements, the Compose file and the lockfile are unchanged.
 
 This evidence covers schema and migration behavior on the disposable bootstrap role. No command writes or advanced clock values were exercised. Application enforcement of finalized receipts and nonempty committed heads, transaction rollback, commit recovery, contention, projection rebuild and production role separation still need evidence. Increments B through D were not started.
+
+## 13. F0-005 Increment B: Atomic command persistence
+
+**Date:** 24 December 2026
+
+**Status:** `AC-2` passed on the existing disposable PostgreSQL 18.7 cluster. Increment B is ready for owner review. Phase 0 Gate A remains open.
+
+**Revision:** Uncommitted changes on `p0-03-event-store`, based on `538c18c`. The unchanged loopback connection guard verified the database, role, cluster name and server major.
+
+| Check | Observed result |
+|---|---|
+| `bun install --frozen-lockfile --ignore-scripts` | Passed. The lock change adds only the two local workspace links from `@forge/db`. |
+| `NEXT_TELEMETRY_DISABLED=1 bun run typecheck` and `bun run test` | Strict typecheck passed. All 54 tests passed, with 167 assertions across 3 files. |
+| `bun run db:verify-event-store basic` | Passed. Synthetic project `2197ba39-9260-4538-90a3-2b6b141c45f2` was created at stream version `1` and cursor `1`, then renamed at version `2` and cursor `2`. |
+| Stored data | Both events decoded back to the same facts, including millisecond UTC timestamps and their supplied IDs. The projection followed both versions. Independent guarded reads found two events, two finalized receipts, one head and one projection added. The head ended at version `2` and cursor `2`. |
+| Sequential retry | Retrying the original create after the rename with an equivalent trimmed name returned exactly the original result, including its event ID, request ID, version and cursor. The metadata function was not called, and the database snapshot did not change. |
+| Rejected commands | Blank name, invalid actor, malformed event context, rename before creation, same name, duplicate creation and stale version each returned a typed failure. A fresh guarded read after each rejection showed no additional rows or clock advance. The committed project facts, head, projection and receipts remained unchanged. No unfinished receipts or committed version `0` heads were found. |
+| `bun run db:verify inspect` after the run | Both original migration records and the fixture fingerprint were unchanged. The singleton clock held `2`. |
+
+The basic harness proves the sequential write path and rollback on rejection before final writes. It did not inject a lost commit response or connection close failure. Deliberate rejected inserts still need to prove enforcement of important database constraints in subsequent integration tests. Concurrent writers, rollback after partial writes, commit recovery, cross stream cursor ordering, projection rebuilding and restart durability remain pending. The applied migration, core and event contracts, and approved requirements were unchanged.
+
+## 14. F0-005 Increment C: Concurrency, idempotency and rollback
+
+**Date:** 24 December 2026
+
+**Status:** `AC-3`, `AC-4` and `AC-5` passed on the existing disposable PostgreSQL 18.7 cluster. Phase 0 Gate A remains open.
+
+**Revision:** Uncommitted changes on `p0-03-event-store` at `97144a2`, with the same file tree as reviewed commit `fd793ab`. Docker reported the existing container healthy and the guarded connection confirmed its database, role, cluster and major version. The starting cursor was `2`.
+
+`bun run db:verify-event-store concurrency` passed twice using independent synthetic IDs. The rename fixtures were `9b6b59a5-b432-4d2d-83aa-2ee9b263a949` and `fec99163-62f1-4c53-8963-d37cf9b7f803`. Each writer had its own guarded connection. An independent guarded observer checked `pg_blocking_pids` and the waiting SQL statement before releasing the first writer. Promise gates bounded each wait and released both writers on exit.
+
+| Blocked operation | Run 1: waiter → blocker | Run 2: waiter → blocker | Observed outcome |
+|---|---|---|---|
+| Rename head lock, `FOR UPDATE` | `13406 → 13405` | `13479 → 13478` | One rename committed. The other returned `STALE_VERSION`, expected `1`, actual `2`. |
+| New stream head insert | `13410 → 13409` | `13483 → 13482` | One create committed. The other returned `STALE_VERSION`, expected `0`, actual `1`. |
+| Identical receipt claim | `13412 → 13411` | `13485 → 13484` | Both calls returned the same outcome. The waiting caller generated no event metadata. |
+| Receipt claim with original writer rolling back | `13416 → 13415` | `13489 → 13488` | Original writer returned `STORE_INTEGRITY`. The waiting caller accepted the same key once. |
+| Clock update on different streams, first writer commits | `13423 → 13422` | `13502 → 13501` | Neither fact was visible while A held the clock. After A committed and before B committed, only A was visible. B committed the next cursor. |
+| Clock update on different streams, first writer rolls back | `13425 → 13424` | `13504 → 13503` | Neither fact was visible after A rolled back and before B committed. B committed using the cursor A had allocated but never published. |
+
+| Case | Events | Heads | Projections | Receipts | Cursor in runs 1 and 2 |
+|---|---:|---:|---:|---:|---|
+| Competing renames, excluding setup create | +1 | 0 | 0 | +1 | `3 → 4`, `14 → 15` |
+| Different fingerprint and identical retry after rename | 0 | 0 | 0 | 0 | Remained `4`, `15` |
+| Competing creates | +1 | +1 | +1 | +1 | `4 → 5`, `15 → 16` |
+| Concurrent identical requests | +1 | +1 | +1 | +1 | `5 → 6`, `16 → 17` |
+| SQL failure after final writes | 0 | 0 | 0 | 0 | Remained `6`, `17` |
+| Reuse of original key after rollback | +1 | +1 | +1 | +1 | `6 → 7`, `17 → 18` |
+| Waiting claimant after rollback | +1 | +1 | +1 | +1 | `7 → 8`, `18 → 19` |
+| Real commit with simulated acknowledgement loss | +1 | +1 | +1 | +1 | `8 → 9`, `19 → 20` |
+| Retry to reconcile that receipt | 0 | 0 | 0 | 0 | Remained `9`, `20` |
+| Confirmed new write with simulated cleanup failure | +1 | +1 | +1 | +1 | `9 → 10`, `20 → 21` |
+| Receipt lookup and stale rejection with simulated cleanup failure | 0 | 0 | 0 | 0 | Remained `10`, `21` |
+| Cursor contention with both commits | +2 | +2 | +2 | +2 | `10 → 11 → 12`, `21 → 22 → 23` |
+| Cursor contention with A rollback | +1 | +1 | +1 | +1 | `12 → 12 → 13`, `23 → 23 → 24` |
+| Rejected insert probes | 0 | 0 | 0 | 0 | Remained `13`, `24` |
+| **Each run, including setup create** | **+11** | **+10** | **+10** | **+11** | **`2 → 13`, `13 → 24`** |
+
+A different fingerprint returned `IDEMPOTENCY_CONFLICT` even when the command was stale. Retrying the original create after rename returned its version `1` outcome. The first rollback probe saw the event, head, projection, receipt and clock increment on the writer's connection before PostgreSQL raised SQLSTATE `22012`. The observer saw none of them. The API returned `STORE_INTEGRITY`, and the original key succeeded on retry.
+
+For reconciliation, PostgreSQL returned a real `COMMIT` response. The harness then deliberately reported `COMMIT_UNKNOWN` to the caller. An observer read the committed receipt, and the original key returned that exact outcome without another write. No network interruption was induced. The cleanup probe closed each real client first, then simulated a close error at the helper boundary. The confirmed commit, confirmed existing receipt and `STALE_VERSION` outcome were preserved, with separate cleanup warnings.
+
+The database returned exact decimal text for `9007199254740991`, `9007199254740992` and `9223372036854775807`. The adapter accepted only the first as a JavaScript stream version and kept all three exact as cursor values. The probes did not change the clock.
+
+| SQLSTATE | Rejected inserts on PostgreSQL |
+|---|---|
+| `23505` | Duplicate event cursor, duplicate stream version and a second singleton clock row. |
+| `23514` | Unsafe stream head version, event payload that was not an object, blank projection name and incomplete receipt finalization. |
+| `23503` | Event and projection with no referenced stream head. |
+
+The insert probes used savepoints and rolled back their enclosing transaction. No existing journal fact was changed. Neither run left an unfinished receipt or committed version `0` head.
+
+After both runs, `bun run db:verify migrate` ran both migration passes at cursor `24`. Both migration records and the existing fixture fingerprint were unchanged. Ordered row fingerprints and counts also matched before and after for the clock, 24 events, 21 heads, 21 projections, 24 receipts and the one original fixture. The migration SQL and snapshot files are unchanged.
+
+`bun install --frozen-lockfile --ignore-scripts`, strict `bun run typecheck` and all 54 unit tests passed, with 167 assertions. The first typecheck exposed an inferred UUID template type in the harness; the test helper now accepts the domain's string type. Both final database runs passed. Projection rebuilding, writer contention with rebuild, restart durability and real transport interruption remain outside this evidence.
+
+## 15. F0-005 Increment D: Projection recovery and restart durability
+
+**Date:** 24 December 2026
+
+**Status:** `AC-6` passed on the existing disposable PostgreSQL 18.7 cluster. All six `F0-005` criteria now have local evidence. Closure is proposed for owner review. Phase 0 Gate A remains open.
+
+**Revision:** Uncommitted changes on `p0-03-event-store` at `97144a2`, on top of the reviewed Increment C work. The original database guard verified the loopback target, database, role, cluster name and server major.
+
+### Recovery evidence
+
+`bun run db:verify-event-store recovery` passed. The first two rebuilds each reconstructed all 22 project rows into empty temporary staging. The published rows exactly matched the previous view by project ID, name and version. Separate guarded reads found the complete journal, heads, receipts and clock unchanged after each rebuild.
+
+| Scenario | Observed result |
+|---|---|
+| Point read and repair | A valid absent project returned `null`, and an invalid ID returned `INVALID_PROJECT_ID`. The guarded read returned `PROJECTION_MISMATCH` for a malformed stored name and separately for a version that disagreed with the head. A successful rebuild repaired the drift in the synthetic projection. |
+| Invalid journal input | The harness replaced decoder input for event index `0` in the second stream, after the first stream had staged. Recovery returned `HISTORY_INVALID` with cause `INVALID_EVENT`. No journal fact was edited. The full prior projection and authoritative rows remained identical. |
+| Failure after publication work | The writer connection saw the rebuilt view after its upsert while an ordinary reader still saw the prior view. A real PostgreSQL division by zero raised SQLSTATE `22012`. Recovery returned `STORE_INTEGRITY`, and rollback preserved the complete prior projection and authoritative rows. |
+| Writer blocks rebuild | `pg_blocking_pids` showed rebuild PID `18545` waiting for writer PID `18544` at `LOCK TABLE public.stream_heads`. An ordinary reader saw version `1` while the writer was held. After writer commit it saw version `2`, including while the rebuild was publishing. The rebuild did not revert the write or change authoritative rows. |
+| Rebuild blocks writer | `pg_blocking_pids` showed writer PID `18557` waiting for rebuild PID `18550` at the stream head insert. An ordinary reader saw the old drifted name during the rebuild. It saw restored version `1` after publication and then version `2` when the writer committed its one append. The journal, heads, receipts and clock were identical before and after the rebuild itself. |
+
+### Restart evidence
+
+`restart-write` created and renamed synthetic project `19ca5c41-59aa-43bf-b856-e3b7d079bffc` at cursors `43` and `44`. The evidence file was created exclusively in a local scratch directory with mode `0600`. It contained only synthetic identifiers, the retry key, accepted outcomes and the original server start time.
+
+An independent guarded query found zero other PostgreSQL client sessions immediately before restarting the existing Compose `postgres` service. Docker retained container `94829c930f94` and volume `forge-p0-db_pgdata` mounted at `/var/lib/postgresql`. After the service was healthy, the guard passed again. `restart-read` observed the server start time change from `2026-12-24T13:14:32.079620Z` to `2026-12-24T14:50:14.722422Z`. It read the original facts, head and projection. Retrying the create returned the identical receipt at cursor `43` and left the full authoritative state and projection unchanged.
+
+### Final acceptance and regressions
+
+| Criterion | Evidence |
+|---|---|
+| `AC-1` | Section 12 records the additive migration and singleton seed. The guarded migration runner repeated both passes after restart at cursor `44`; the two history rows, original fixture and existing clock value remained unchanged. A separate fixture read passed. |
+| `AC-2` | Section 13 records the basic command evidence. `bun run db:verify-event-store basic` also passed during final regression, creating and renaming a fresh synthetic project at cursors `30` and `31` and rejecting invalid commands without durable changes. |
+| `AC-3` | Section 14 records both independent concurrency runs, observed backend blockers, stale writer rejection and receipt precedence. The final concurrency regression passed again at cursors `31` through `42`. |
+| `AC-4` | Section 14 records real SQL rollback, retry after rollback, and confirmed outcomes despite simulated acknowledgement or cleanup failure. The final concurrency regression also passed these scenarios. |
+| `AC-5` | Section 14 records cursor order and reuse on rollback, exact bigint conversion and deliberate PostgreSQL constraint rejections. The final concurrency regression also passed these scenarios. |
+| `AC-6` | Complete projection comparison, both contention directions, ordinary reader visibility, atomic repair and rollback, and restart durability are recorded above. |
+
+Frozen Bun installation and strict workspace typecheck passed. All 54 unit tests passed with 167 assertions. The Next.js production build passed and rendered `/` and `/_not-found` as static pages. The applied migrations, approved requirements and original fixture were preserved.
+
+The restart proves continuity on the same disposable volume. It does not establish backup restoration, production role separation, behavior under a real network interruption, or acceptable rebuild times for a larger journal. Outbox and SSE remain outside `F0-005`.
+
+## 16. F0-005 handover verification
+
+**Date:** 25 December 2026
+
+**Status:** `AC-1` through `AC-6` verified locally; ready for owner review. Phase 0 Gate A remains open.
+
+The working tree started clean at `a6c75cb`, matching the local `origin/main` reference. Increment D was already present. The rerun used the original loopback only PostgreSQL 18.7 service and `forge-p0-db_pgdata` volume, with Bun 1.5.0 and Node 24.19.0.
+
+| Criteria | Rerun and observed result |
+|---|---|
+| `AC-1` | `bun run db:verify migrate` verified all five tables. Both migration passes preserved the two history rows, the original fixture fingerprint and cursor `64`. `bun run db:verify read 8dd6a093-22e5-4d3d-bb10-7f9bee844c9d` read the original fixture. The initial seed evidence is in section 12. |
+| `AC-2` | `bun run db:verify-event-store basic` created and renamed a fresh project at cursors `45` and `46`. Stored facts, the projection and both receipts matched. Rejected requests left no new durable rows or clock advance. |
+| `AC-3` to `AC-5` | `bun run db:verify-event-store concurrency` passed at cursors `46` through `57`. PostgreSQL identified blockers for the head, receipt and clock. SQLSTATE `22012` rolled back the final writes. The original key recovered a committed outcome after simulated acknowledgement loss. Bigint values round tripped exactly and rollback let the next writer reuse the unpublished cursor. |
+| `AC-6`, recovery | `bun run db:verify-event-store recovery` passed on the committed code and again after making the failure probe create both of its own fixtures. The final run rebuilt all 53 rows twice and preserved the journal, heads, receipts and clock across each rebuild. An invalid decoder input and SQLSTATE `22012` after the upsert both left the live view unchanged. PostgreSQL showed rebuild PID `274` waiting on writer `273` at `LOCK TABLE public.stream_heads`, and writer PID `280` waiting on rebuild `279` at the head insert. Ordinary reads saw only committed views in both races. |
+| `AC-6`, restart | `restart-write` and `restart-read` used the same private scratch file, mode `0600`. With zero other PostgreSQL client sessions, Compose restarted container `94829c930f94` on the same volume. The guarded postmaster start time changed from `2026-12-25T10:04:55.242993Z` to `2026-12-25T10:05:22.994733Z`. The original facts, head and view survived. A retry returned the original create receipt at cursor `63` without changing state. |
+
+After the fixture fix, the frozen install, strict typecheck, 54 unit tests (167 assertions), and Next.js production build all passed. The lockfile matched the committed bytes. The database logs are in `/tmp/opencode/forge-f0005.dei18r/database.log` and `recovery-after-fixture-fix.log`; the workspace log is in `workspace.log` in the same directory.
+
+To reproduce, start the existing disposable service as in section 9. Run `db:verify-event-store` with `basic`, `concurrency`, then `recovery`, each via `bun run`. Run `restart-write` with a new file path under a private scratch directory. Use the Compose restart and health check from Increment D in the specification, then run `restart-read` with the same file path. Run `db:verify migrate` afterward and compare the migration and fixture evidence.
+
+The separate code and evidence review is recorded in [the handover review](../reviews/2026-12-25-p0-03-event-store.md). This verification does not change canonical acceptance statuses.
+
+## 17. F0-006 Increment A: Atomic outbox intent
+
+**Date:** 25 December 2026
+
+**Status:** `AC-1` passed on the guarded local PostgreSQL 18.7 service. Ready for owner review.
+
+**Revision:** Working tree on `p0-03-event-store` at `5c3162d`. The existing service used port `127.0.0.1:55432` and volume `forge-p0-db_pgdata`. The connection guard verified the database, role, cluster and server major.
+
+| Check | Observed result |
+|---|---|
+| `bun run db:verify migrate`, first invocation | Applied `0002_project_outbox` as migration `3`. The sixth verified store table had five columns, seven validated constraints and two valid unique indexes. The second migration pass changed nothing. Both passes preserved the original fixture, 70 events and receipts, 55 heads and projections, and cursor `70`. The outbox had zero rows, so prior events were not backfilled. |
+| `bun run db:verify-event-store basic` | Project `76e31294-d57f-4776-874e-663a20602d64` created event `d23c1603-0932-4506-b5b3-ccb065a2e597` at cursor `71`. Exactly one pending row referenced that event and its cursor. The rename at cursor `72` added no intent. The equivalent create retry returned the original receipt, generated no metadata and added no row. Rejected writes left counts and cursor unchanged. |
+| `bun run db:verify-event-store concurrency` | The writer saw its event, receipt, head, projection, intent and clock increment before SQLSTATE `22012`. An independent connection saw none of them. After rollback the cursor stayed at `76`, and the original key then committed one intent at `77`. Competing creates and concurrent identical commands each yielded one intent. Retrying after a simulated lost commit acknowledgment added no intent. PostgreSQL rejected an invalid key, a missing event reference and completion without a timestamp. |
+| `bun run db:verify-event-store recovery` | Both rebuilds matched all 68 projects and left the journal, receipts, heads, clock and outbox unchanged. The failure and writer contention checks also passed. |
+| Migration rerun and older receipt | Both passes preserved cursor `89`, all 15 pending intents, 89 events and receipts, 70 heads and projections, and the original fixture. A guarded retry of a create from cursor `1` returned the preexisting receipt without enqueueing work or moving the cursor. Drizzle regeneration reported no schema changes. |
+| Workspace | Strict `bun run typecheck`, all 54 unit tests with 167 assertions, and `git diff --check` passed. |
+
+Reproduce with `bun run db:verify migrate`, then `bun run db:verify-event-store` with `basic`, `concurrency` and `recovery` in that order, followed by another migration check. Run the database checks serially. Local logs are in `/tmp/opencode/forge-f0006-a.HJKvkD/`. The prior migrations, fixture and synthetic rows were preserved. The service was returned to its initial stopped state after a guarded query found zero other client sessions. No provider calls or SSE behavior were exercised. Phase 0 Gate A and canonical acceptance statuses remain open.

@@ -184,3 +184,5 @@ This proves the storage boundary with an auditable lock order and a durable rece
 ## Follow-up
 
 The owner approved retaining accepted receipts for the lifetime of the prototype, explicit retry with the original key and normalized command after an unknown commit, and pausing writers during rebuild while ordinary reads continue. Production retention, least privilege and an online rebuild remain later decisions. Outbox processing, SSE, authentication and production routes are outside this design.
+
+The [Increment D handover verification](../../verification/phase-0.md#16-f0-005-handover-verification) records local evidence for `AC-1` through `AC-6`. The recovery verifier creates both of its invalid history test fixtures itself. The slice is ready for owner review.

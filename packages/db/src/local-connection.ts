@@ -5,10 +5,12 @@ import { Client } from "pg";
 const target = "forge_p0_disposable";
 
 export class VerificationError extends Error {}
+export class LocalTargetRefused extends VerificationError {}
 
-export async function withLocalDatabase(
-  verify: (client: Client, version: string) => Promise<void>,
-) {
+export async function withLocalDatabase<Result>(
+  run: (client: Client, version: string) => Promise<Result>,
+  afterCloseForVerification?: () => void,
+): Promise<Result> {
   const contents = await readFile(
     new URL("../../../.env.db.local", import.meta.url),
     "utf8",
@@ -32,6 +34,9 @@ export async function withLocalDatabase(
     statement_timeout: 5_000,
   });
 
+  // pg emits an error when the connection breaks between queries.
+  client.on("error", () => console.warn("Disposable PostgreSQL connection interrupted."));
+
   try {
     await client.connect();
     const { rows: [server] } = await client.query<{
@@ -52,10 +57,15 @@ export async function withLocalDatabase(
       server.cluster !== target ||
       !/^18\d{4}$/.test(server.version_number)
     ) {
-      throw new VerificationError("Refused: server is not the disposable PostgreSQL 18 cluster.");
+      throw new LocalTargetRefused("Refused: server is not the disposable PostgreSQL 18 cluster.");
     }
-    await verify(client, server.version);
+    return await run(client, server.version);
   } finally {
-    await client.end();
+    try {
+      await client.end();
+      afterCloseForVerification?.();
+    } catch {
+      console.warn("Could not close the disposable PostgreSQL connection cleanly.");
+    }
   }
 }
