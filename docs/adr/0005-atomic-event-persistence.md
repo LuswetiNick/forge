@@ -36,4 +36,4 @@ Treat the journal as project history and the receipts as durable intent results.
 
 ## Evidence and reversal
 
-The [build specification](../specs/db/0002-atomic-event-store.md) defines the schema, lock order and real database test matrix. The [Phase 0 report](../verification/phase-0.md#12-f0-005-increment-a-journal-schema-and-migration) records the schema migration evidence. The command and rebuild results are still pending. Preserve the applied migration and use reviewed forward migrations for later changes. Phase 0 Gate A remains open.
+The [build specification](../specs/db/0002-atomic-event-store.md) defines the schema, lock order and real database test matrix. The [Phase 0 report](../verification/phase-0.md#16-f0-005-handover-verification) records local migration, command, rebuild and restart evidence. The rebuild pauses appends but leaves ordinary reads available. The restart verifies durability on the existing volume. Preserve the applied migration and use reviewed forward migrations for later changes. Phase 0 Gate A remains open.

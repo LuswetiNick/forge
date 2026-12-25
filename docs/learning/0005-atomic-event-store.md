@@ -35,3 +35,5 @@ You can rebuild a projection without treating its old rows as history. The test 
 The table lock decides whether the writer or the rebuild goes first. A rebuild waiting behind a writer read the newly committed event once its lock was granted. A writer waiting behind a rebuild entered only after publication. An ordinary reader still saw the last committed view while either transaction was open. A real SQL failure after the projection upsert showed why staging alone is not the guarantee: the transaction is what prevents an incomplete publication from becoming visible.
 
 Restarting changed the server start time but kept the same volume. The original facts and current view remained readable. A retry of the older create returned its existing receipt without advancing the cursor. This proves continuity after a process restart, not recovery after loss of the data volume.
+
+The failure probe now creates two projects itself. Rebuild visits them in ID order, so the earlier fixture is staged before the decoder receives invalid data for the later one. This keeps the test independent of earlier runs and lets you predict exactly which stream should fail.

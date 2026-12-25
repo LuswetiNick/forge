@@ -47,9 +47,14 @@ async function expectProjection(id: string, name: string, version: number) {
 async function verifyRebuildAndFailures(observer: Client) {
   const input = request();
   const id = input.command.projectId;
+  const secondInput = request(undefined, 0, "Synthetic second recovery project");
+  const secondId = secondInput.command.projectId;
+  // Replay visits UUIDs in ascending order, so the earlier fixture stages before the fault.
+  const [firstFixture, failingFixture] = id < secondId ? [id, secondId] : [secondId, id];
   deepStrictEqual(await readProjectProjection(id), { ok: true, value: null });
   deepStrictEqual(await readProjectProjection("invalid"), { ok: false, code: "INVALID_PROJECT_ID" });
   accepted(await persistProjectCommand(input, caller()));
+  accepted(await persistProjectCommand(secondInput, caller()));
   const original = await projections(observer);
   const authority = await authoritativeState(observer);
 
@@ -66,23 +71,21 @@ async function verifyRebuildAndFailures(observer: Client) {
   deepStrictEqual(await readProjectProjection(id), { ok: false, code: "PROJECTION_MISMATCH" });
   const oldView = await projections(observer);
 
-  let streamsVisited = 0;
-  let invalidStream = "";
+  let visitedFirstFixture = false;
   const invalid = await rebuildProjectProjectionsForVerification({
     replayRows(streamId, rows) {
-      streamsVisited += 1;
-      if (streamsVisited !== 2) return rows;
-      invalidStream = streamId;
+      if (streamId === firstFixture) visitedFirstFixture = true;
+      if (streamId !== failingFixture) return rows;
       return rows.map((row, index) => index === 0 ? { ...row, payload: {} } : row);
     },
   });
-  equal(streamsVisited, 2);
+  ok(visitedFirstFixture);
   deepStrictEqual(invalid, {
-    ok: false, code: "HISTORY_INVALID", streamId: invalidStream, cause: "INVALID_EVENT", index: 0,
+    ok: false, code: "HISTORY_INVALID", streamId: failingFixture, cause: "INVALID_EVENT", index: 0,
   });
   deepStrictEqual(await projections(observer), oldView);
   deepStrictEqual(await authoritativeState(observer), authority);
-  console.log("Invalid decoder input on the second stream returned HISTORY_INVALID at event 0. No journal row was changed.");
+  console.log("Invalid decoder input on the second recovery fixture returned HISTORY_INVALID at event 0. No journal row was changed.");
 
   let reachedPublication = false;
   const sqlFailure = await rebuildProjectProjectionsForVerification({

@@ -487,3 +487,25 @@ An independent guarded query found zero other PostgreSQL client sessions immedia
 Frozen Bun installation and strict workspace typecheck passed. All 54 unit tests passed with 167 assertions. The Next.js production build passed and rendered `/` and `/_not-found` as static pages. The applied migrations, approved requirements and original fixture were preserved.
 
 The restart proves continuity on the same disposable volume. It does not establish backup restoration, production role separation, behavior under a real network interruption, or acceptable rebuild times for a larger journal. Outbox and SSE remain outside `F0-005`.
+
+## 16. F0-005 handover verification
+
+**Date:** 25 December 2026
+
+**Status:** `AC-1` through `AC-6` verified locally; ready for owner review. Phase 0 Gate A remains open.
+
+The working tree started clean at `a6c75cb`, matching the local `origin/main` reference. Increment D was already present. The rerun used the original loopback only PostgreSQL 18.7 service and `forge-p0-db_pgdata` volume, with Bun 1.5.0 and Node 24.19.0.
+
+| Criteria | Rerun and observed result |
+|---|---|
+| `AC-1` | `bun run db:verify migrate` verified all five tables. Both migration passes preserved the two history rows, the original fixture fingerprint and cursor `64`. `bun run db:verify read 8dd6a093-22e5-4d3d-bb10-7f9bee844c9d` read the original fixture. The initial seed evidence is in section 12. |
+| `AC-2` | `bun run db:verify-event-store basic` created and renamed a fresh project at cursors `45` and `46`. Stored facts, the projection and both receipts matched. Rejected requests left no new durable rows or clock advance. |
+| `AC-3` to `AC-5` | `bun run db:verify-event-store concurrency` passed at cursors `46` through `57`. PostgreSQL identified blockers for the head, receipt and clock. SQLSTATE `22012` rolled back the final writes. The original key recovered a committed outcome after simulated acknowledgement loss. Bigint values round tripped exactly and rollback let the next writer reuse the unpublished cursor. |
+| `AC-6`, recovery | `bun run db:verify-event-store recovery` passed on the committed code and again after making the failure probe create both of its own fixtures. The final run rebuilt all 53 rows twice and preserved the journal, heads, receipts and clock across each rebuild. An invalid decoder input and SQLSTATE `22012` after the upsert both left the live view unchanged. PostgreSQL showed rebuild PID `274` waiting on writer `273` at `LOCK TABLE public.stream_heads`, and writer PID `280` waiting on rebuild `279` at the head insert. Ordinary reads saw only committed views in both races. |
+| `AC-6`, restart | `restart-write` and `restart-read` used the same private scratch file, mode `0600`. With zero other PostgreSQL client sessions, Compose restarted container `94829c930f94` on the same volume. The guarded postmaster start time changed from `2026-12-25T10:04:55.242993Z` to `2026-12-25T10:05:22.994733Z`. The original facts, head and view survived. A retry returned the original create receipt at cursor `63` without changing state. |
+
+After the fixture fix, the frozen install, strict typecheck, 54 unit tests (167 assertions), and Next.js production build all passed. The lockfile matched the committed bytes. The database logs are in `/tmp/opencode/forge-f0005.dei18r/database.log` and `recovery-after-fixture-fix.log`; the workspace log is in `workspace.log` in the same directory.
+
+To reproduce, start the existing disposable service as in section 9. Run `db:verify-event-store` with `basic`, `concurrency`, then `recovery`, each via `bun run`. Run `restart-write` with a new file path under a private scratch directory. Use the Compose restart and health check from Increment D in the specification, then run `restart-read` with the same file path. Run `db:verify migrate` afterward and compare the migration and fixture evidence.
+
+The separate code and evidence review is recorded in [the handover review](../reviews/2026-12-25-p0-03-event-store.md). This verification does not change canonical acceptance statuses.
